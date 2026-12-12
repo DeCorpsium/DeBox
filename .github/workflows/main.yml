@@ -15,12 +15,11 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
-
       - name: Build APK
         run: |
-          DIR=$(dirname "$(find . -name gradlew -not -path './.git/*' | head -1)")
-          cd "$DIR"
+          GW=$(find . -name gradlew -not -path './.git/*' | head -1)
+          if [ -z "$GW" ]; then echo "НЕ ЗНАЙДЕНО gradlew — завантажте файли проєкту в репозиторій"; ls -la; exit 1; fi
+          cd "$(dirname "$GW")"
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
 
