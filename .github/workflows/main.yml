@@ -1,0 +1,30 @@
+name: Build DeBox APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Build APK
+        run: |
+          DIR=$(dirname "$(find . -name gradlew -not -path './.git/*' | head -1)")
+          cd "$DIR"
+          chmod +x gradlew
+          ./gradlew assembleRelease --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeBox-apk
+          path: '**/app/build/outputs/apk/release/*.apk'
