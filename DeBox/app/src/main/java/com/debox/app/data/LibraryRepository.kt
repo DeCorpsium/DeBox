@@ -91,7 +91,7 @@ class LibraryRepository(
     }
 
     suspend fun storageBytes(): Long = withContext(Dispatchers.IO) {
-        (musicDir.listFiles().orEmpty() + artDir.listFiles().orEmpty()).sumOf { it.length() }
+        listOf(musicDir, artDir).flatMap { dir -> dir.listFiles()?.toList().orEmpty() }.sumOf { f -> f.length() }
     }
 
     private suspend fun cleanupOrphans() = withContext(Dispatchers.IO) {
