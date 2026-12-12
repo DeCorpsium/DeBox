@@ -206,7 +206,7 @@ fun HomeScreen(
                     item {
                         LazyHorizontalGrid(
                             rows = GridCells.Fixed(4),
-                            modifier = Modifier.fillMaxWidth().height(4 * 62.dp),
+                            modifier = Modifier.fillMaxWidth().height(248.dp),
                         ) {
                             itemsIndexed(quick, key = { i, t -> "$i:${t.id}" }) { i, t ->
                                 TrackRow(
