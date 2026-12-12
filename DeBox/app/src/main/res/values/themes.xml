@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="debox_red">#FFFF1744</color>
+    <color name="debox_black">#FF000000</color>
+
+    <style name="Theme.DeBox" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/debox_black</item>
+        <item name="android:colorAccent">@color/debox_red</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@color/debox_black</item>
+    </style>
+</resources>
