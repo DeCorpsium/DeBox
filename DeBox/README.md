@@ -1,4 +1,4 @@
-# DeBox 2.2
+# DeBox 2.3
 
 An Android music player with its own neon look (#0B0719 + #00F5D4).
 
@@ -32,23 +32,37 @@ refuses the update. 2.2 installs over 2.0/2.1 normally.
 2. Open the **Actions** tab — the build starts automatically.
 3. Open the run with the green check mark → **Artifacts** → **DeBox-apk**.
 
-## Google sign-in setup (once, ~10 minutes)
+## Accounts and cloud sync (Firebase)
 
-1. Open <https://console.cloud.google.com/> and create a project called **DeBox**.
-2. **Google Auth Platform** (or "APIs & Services → OAuth consent screen"):
-   - **Branding**: app name "DeBox", your email.
-   - **Audience**: **External**. While the app is in "Testing", add your Gmail address under **Test users**.
-3. **Clients → Create client → Android**:
-   - Package name: `com.debox.app`
-   - SHA-1: `57:89:12:81:02:55:27:6D:CD:65:12:E8:F5:3A:3D:2D:CB:34:AC:52`
-4. **Clients → Create client → Web application**, then copy its **Client ID**
-   (it ends with `.apps.googleusercontent.com`).
-5. In the app, tap **"Continue with Google"** and paste that Web Client ID into the dialog.
-   You can change it later in Settings.
+Sign-in (Google or email + password) goes through Firebase project **debox-410a5**, configured by
+`app/google-services.json`. Everything is tied to your account and synced through Firestore:
 
-The SHA-1 belongs to `app/debox-release.jks`, which is part of the project. Don't delete it, or Google sign-in
-stops working. If your repository is public, anyone could sign builds with this key — fine for a personal app,
-but for Google Play make a new key and keep it in GitHub secrets.
+- saved, downloaded and imported playlists (track lists);
+- the music source and Audius key settings.
+
+On a new phone, sign in with the same account: playlists come back and downloaded ones are downloaded again.
+Audio files imported from the phone and music stored on the phone are not uploaded.
+
+Accounts from older DeBox versions (stored only on the phone) move to the cloud automatically the first time
+you sign in with them while online. You can still sign in offline with an account that was used on this phone before.
+
+Firebase setup that must exist (already done for debox-410a5):
+1. Android app `com.debox.app` with SHA-1 `57:89:12:81:02:55:27:6D:CD:65:12:E8:F5:3A:3D:2D:CB:34:AC:52`.
+2. Authentication → Sign-in method: **Google** and **Email/Password** enabled.
+3. Firestore database with these rules:
+
+```
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+  }
+}
+```
+
+The SHA-1 belongs to `app/debox-release.jks`, which is part of the project — don't delete it.
 
 ## YouTube Music and Bandcamp (unofficial)
 
@@ -83,7 +97,8 @@ app/src/main/java/com/debox/app/
 │   ├── SoundCloudApi.kt      SoundCloud (api-v2): client_id, search, playlists, streams, saving
 │   ├── NewPipeSource.kt      YouTube Music and Bandcamp via NewPipeExtractor
 │   ├── Catalog.kt            single entry point to all sources + Spotify / CSV import
-│   ├── AuthRepository.kt     email/password + Google (Credential Manager)
+│   ├── AuthRepository.kt     Firebase accounts: email/password + Google
+│   ├── CloudSync.kt          Firestore sync of playlists and settings
 │   ├── LibraryRepository.kt  offline library, file import, music on the phone
 │   ├── DownloadWorker.kt     background downloads (WorkManager)
 │   └── SettingsRepository.kt keys, source, session

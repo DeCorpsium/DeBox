@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "482348898468",
+    "project_id": "debox-410a5",
+    "storage_bucket": "debox-410a5.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:482348898468:android:6ff0b569d99e8872fcee31",
+        "android_client_info": {
+          "package_name": "com.debox.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "482348898468-i61nnronnsqfcmm0odjgl70rh6qgqih4.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.debox.app",
+            "certificate_hash": "578912810255276dcd6512e8f53a3d2dcb34ac52"
+          }
+        },
+        {
+          "client_id": "482348898468-f08agejp6mqi5snbrie4ncok7r8ffag1.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDvxX7SpJU9WRs8G6pZwLFLEmGQkDDdMig"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "482348898468-f08agejp6mqi5snbrie4ncok7r8ffag1.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

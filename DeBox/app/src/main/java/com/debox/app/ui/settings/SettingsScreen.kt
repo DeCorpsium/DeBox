@@ -134,6 +134,13 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
+    val syncStatus = c.cloudSync.status
+
+    fun syncNow() {
+        c.cloudSync.syncNow()
+        c.messages.tryEmit("Sync started")
+    }
+
     fun saveGoogle() {
         viewModelScope.launch {
             c.settings.setGoogleClientId(googleClientId)
@@ -168,6 +175,7 @@ fun SettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     val vm = appViewModel { SettingsViewModel(it) }
     val user by vm.user.collectAsStateWithLifecycle()
     val source by vm.source.collectAsStateWithLifecycle()
+    val syncStatus by vm.syncStatus.collectAsStateWithLifecycle()
     var showSecrets by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
 
@@ -263,19 +271,16 @@ fun SettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 TextButton(onClick = { vm.testSoundCloud(refresh = true) }) { Text("Refresh key from website", color = Muted) }
             }
 
-            // Google
+            // Cloud sync
             Panel {
-                Text("Google sign-in", style = MaterialTheme.typography.titleMedium)
+                Text("Cloud sync", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Web Client ID from Google Cloud Console. SHA-1 instructions are in the project README.",
+                    "Playlists, downloads list and settings are saved to your account and restored on any phone " +
+                        "where you sign in. Audio files are downloaded again on the new phone.",
                     color = Muted, style = MaterialTheme.typography.bodySmall,
                 )
-                OutlinedTextField(
-                    value = vm.googleClientId, onValueChange = { vm.googleClientId = it },
-                    label = { Text("Web Client ID") }, singleLine = true,
-                    shape = RoundedCornerShape(14.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth(),
-                )
-                NeonButton("Save", onClick = vm::saveGoogle, filled = false)
+                Text(syncStatus, color = Aqua, style = MaterialTheme.typography.bodyMedium)
+                NeonButton("Sync now", onClick = vm::syncNow, filled = false)
             }
 
             // Storage

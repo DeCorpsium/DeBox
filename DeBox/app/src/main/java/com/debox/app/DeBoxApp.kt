@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import com.debox.app.data.AudiusApi
 import com.debox.app.data.Catalog
+import com.debox.app.data.CloudSync
 import com.debox.app.data.NewPipeSource
 import com.debox.app.data.SpotifyImporter
 import com.debox.app.data.AuthRepository
@@ -82,7 +83,7 @@ class AppContainer(val context: Context) {
     val newPipe = NewPipeSource(baseHttp, http)
     val catalog = Catalog(api, soundCloud, newPipe)
     val spotify = SpotifyImporter(baseHttp)
-    val auth = AuthRepository(db.userDao(), settings)
+    val auth = AuthRepository(context, db.userDao(), settings)
     val library = LibraryRepository(context, db.libraryDao())
     val connectivity = ConnectivityObserver(context, appScope)
 
@@ -90,6 +91,9 @@ class AppContainer(val context: Context) {
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
     val player: PlayerConnection by lazy { PlayerConnection(context, this) }
+
+    /** Cloud sync of playlists and settings through the Firebase account. */
+    val cloudSync = CloudSync(appScope, db.libraryDao(), library, settings, context).also { it.start() }
 }
 
 val Context.container: AppContainer
