@@ -11,6 +11,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // NewPipeExtractor (YouTube Music, Bandcamp)
+        maven { url = uri("https://jitpack.io") }
     }
 }
 

@@ -34,6 +34,10 @@ class SettingsRepository(context: Context, scope: CoroutineScope) {
         val bearer = stringPreferencesKey("bearer_token")
         val host = stringPreferencesKey("api_host")
         val session = stringPreferencesKey("session_email")
+        val source = stringPreferencesKey("music_source")
+        val googleClientId = stringPreferencesKey("google_web_client_id")
+        /** Public client_id of the SoundCloud website (fetched automatically or entered manually). */
+        val scWebClientId = stringPreferencesKey("sc_web_client_id")
     }
 
     private val ds = context.dataStore
@@ -44,15 +48,32 @@ class SettingsRepository(context: Context, scope: CoroutineScope) {
         host = this[Keys.host]?.takeIf { it.isNotBlank() } ?: DEFAULT_HOST,
     )
 
-    // Перше значення читаємо синхронно (файл крихітний), щоб не було "мигання" екрана входу.
+    private fun Preferences.toSource() = when (this[Keys.source]) {
+        "soundcloud" -> Source.SOUNDCLOUD
+        "audius" -> Source.AUDIUS
+        "bandcamp" -> Source.BANDCAMP
+        else -> Source.YOUTUBE // largest library — default
+    }
+
+    // Read the first value synchronously (the file is tiny) so the sign-in screen doesn't "flash".
     private val initial: Preferences = runBlocking { ds.data.first() }
 
     val config: StateFlow<ApiConfig> = ds.data.map { it.toConfig() }
         .stateIn(scope, SharingStarted.Eagerly, initial.toConfig())
 
-    /** Email користувача, що увійшов, або null. */
+    /** Email of the signed-in user, or null. */
     val session: StateFlow<String?> = ds.data.map { it[Keys.session] }
         .stateIn(scope, SharingStarted.Eagerly, initial[Keys.session])
+
+    /** Selected music source. */
+    val source: StateFlow<Source> = ds.data.map { it.toSource() }
+        .stateIn(scope, SharingStarted.Eagerly, initial.toSource())
+
+    val googleClientId: StateFlow<String> = ds.data.map { it[Keys.googleClientId].orEmpty() }
+        .stateIn(scope, SharingStarted.Eagerly, initial[Keys.googleClientId].orEmpty())
+
+    val scClientId: StateFlow<String> = ds.data.map { it[Keys.scWebClientId].orEmpty() }
+        .stateIn(scope, SharingStarted.Eagerly, initial[Keys.scWebClientId].orEmpty())
 
     suspend fun saveApi(apiKey: String, bearer: String, host: String) {
         val cleanHost = host.trim().trimEnd('/').removeSuffix("/v1").trimEnd('/')
@@ -73,5 +94,24 @@ class SettingsRepository(context: Context, scope: CoroutineScope) {
 
     suspend fun setSession(email: String?) {
         ds.edit { if (email == null) it.remove(Keys.session) else it[Keys.session] = email }
+    }
+
+    suspend fun setSource(source: Source) {
+        ds.edit {
+            it[Keys.source] = when (source) {
+                Source.SOUNDCLOUD -> "soundcloud"
+                Source.AUDIUS -> "audius"
+                Source.BANDCAMP -> "bandcamp"
+                else -> "youtube"
+            }
+        }
+    }
+
+    suspend fun setGoogleClientId(id: String) {
+        ds.edit { it[Keys.googleClientId] = id.trim() }
+    }
+
+    suspend fun setScClientId(id: String?) {
+        ds.edit { if (id.isNullOrBlank()) it.remove(Keys.scWebClientId) else it[Keys.scWebClientId] = id.trim() }
     }
 }

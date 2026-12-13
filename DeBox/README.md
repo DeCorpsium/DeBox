@@ -1,56 +1,94 @@
-# DeBox
+# DeBox 2.2
 
-Музичний застосунок для Android у стилі YouTube Music. Музика з каталогу **Audius**.
+An Android music player with its own neon look (#0B0719 + #00F5D4).
 
-## Можливості
+## Features
 
-- **Вхід і реєстрація** за поштою та паролем. Акаунти зберігаються на телефоні, пароль — лише як хеш PBKDF2.
-- **Головна**: тренди тижня з фільтром за жанрами, популярні плейлисти, ваші офлайн-плейлисти.
-- **Пошук** пісень і плейлистів через Audius. Без мережі пошук іде серед завантажених треків.
-- **Офлайн**: на сторінці плейлиста натисніть «Завантажити» — усі треки збережуться на телефон.
-  Окремий трек можна завантажити через меню ⋮. Завантаження йде у фоні й продовжується, коли з'являється мережа.
-- **Бібліотека**: завантажені плейлисти й треки, прогрес завантаження.
-- **Плеєр**: міні-плеєр над нижнім меню, повноекранний плеєр (перемотування, перемішування, повтор, черга),
-  відтворення у фоні з керуванням у шторці та на екрані блокування.
-- **Налаштування**: свій ключ API Audius, необов'язковий Bearer-токен, адреса API, кнопка «Перевірити»,
-  відновлення стандартного ключа, очищення завантажень, вихід з акаунта.
+- **Sign-in** with Google or with email and password (accounts are stored on the device).
+- **Four music sources**, switchable on Home, in Search and in Settings:
+  - **YouTube Music** (default, largest catalog): songs, albums, playlists, **save to phone**.
+  - **SoundCloud**: tracks, playlists, paste soundcloud.com links into Search, **save to phone**.
+  - **Audius**: weekly chart, genres, playlists, **save to phone**.
+  - **Bandcamp**: independent artists and albums, **save to phone**.
+- **Playlist import** (Library → "Import a playlist"):
+  - **YouTube Music / YouTube** playlist or album link: tracks are copied as they are.
+  - **SoundCloud** playlist or track link.
+  - **Spotify** public playlist or album link: song titles are read from Spotify's embed page, then each song is
+    searched in the source you pick (YouTube Music by default).
+  - **CSV/TXT file** or a pasted list: "Artist - Title" lines, or exports from Exportify, TuneMyMusic, Soundiiz.
+  - Review the matches, remove the wrong ones, name the playlist and tap "Save & download".
+- **Library**: offline playlists and tracks, **audio file import** (MP3, M4A, FLAC, OGG, WAV) and an
+  **"On phone"** tab with all music already stored on the device.
+- **Player**: spinning vinyl artwork, queue, shuffle, repeat, controls in the notification shade and on the lock screen.
 
-Стандартний ключ: `0xd4ff0d6a74dc0cc323c986ac5c4fbaf08eaa9353` (змінюється в Налаштуваннях).
+## ⚠️ Before installing 2.x
 
-## Як отримати APK
+Version 2.x is signed with a new permanent key. **Uninstall DeBox 1.0 first** if you have it, otherwise Android
+refuses the update. 2.2 installs over 2.0/2.1 normally.
 
-### Варіант 1: GitHub (без встановлення Android Studio)
-1. Створіть новий репозиторій на GitHub і завантажте туди вміст цієї папки (разом із прихованою папкою `.github`).
-2. Відкрийте вкладку **Actions**: збірка «Build DeBox APK» запуститься сама (або натисніть **Run workflow**).
-3. Приблизно за 5–8 хвилин у результатах збірки з'явиться артефакт **DeBox-apk**. Завантажте його, розпакуйте й встановіть `app-release.apk` на телефон
-   (дозвольте встановлення з невідомих джерел).
+## Building the APK on GitHub
 
-### Варіант 2: Android Studio
-1. Відкрийте папку `DeBox` у Android Studio (Ladybug або новіша).
-2. Дочекайтеся синхронізації Gradle.
-3. **Build → Build App Bundle(s) / APK(s) → Build APK(s)** або просто ▶ Run на підключеному телефоні.
+1. Upload the contents of this folder to your repository, replacing existing files (Add file → Upload files).
+2. Open the **Actions** tab — the build starts automatically.
+3. Open the run with the green check mark → **Artifacts** → **DeBox-apk**.
 
-Мінімальна версія Android: 8.0 (API 26).
+## Google sign-in setup (once, ~10 minutes)
 
-## Структура
+1. Open <https://console.cloud.google.com/> and create a project called **DeBox**.
+2. **Google Auth Platform** (or "APIs & Services → OAuth consent screen"):
+   - **Branding**: app name "DeBox", your email.
+   - **Audience**: **External**. While the app is in "Testing", add your Gmail address under **Test users**.
+3. **Clients → Create client → Android**:
+   - Package name: `com.debox.app`
+   - SHA-1: `57:89:12:81:02:55:27:6D:CD:65:12:E8:F5:3A:3D:2D:CB:34:AC:52`
+4. **Clients → Create client → Web application**, then copy its **Client ID**
+   (it ends with `.apps.googleusercontent.com`).
+5. In the app, tap **"Continue with Google"** and paste that Web Client ID into the dialog.
+   You can change it later in Settings.
+
+The SHA-1 belongs to `app/debox-release.jks`, which is part of the project. Don't delete it, or Google sign-in
+stops working. If your repository is public, anyone could sign builds with this key — fine for a personal app,
+but for Google Play make a new key and keep it in GitHub secrets.
+
+## YouTube Music and Bandcamp (unofficial)
+
+Powered by [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor), the library behind the NewPipe app.
+No keys needed. When YouTube changes its site, things can break for a while; usually it's enough to bump the
+version in `app/build.gradle.kts` (`NewPipeExtractor:v0.27.1`) to the latest from
+<https://github.com/TeamNewPipe/NewPipeExtractor/releases> and rebuild.
+
+NewPipeExtractor is GPLv3: if you ever publish DeBox, its source code must be open too.
+
+## SoundCloud (unofficial)
+
+DeBox uses the same internal API as the soundcloud.com website (like yt-dlp and scdl): the `client_id` key is taken
+from the site's scripts automatically and refreshed when it stops working.
+
+- Nothing to configure. If SoundCloud stops working: Settings → "Refresh key from website".
+- DRM-protected tracks (some Go+ tracks) can't be played or saved and are skipped.
+- Some tracks are only available as 30-second previews.
+- This breaks SoundCloud's terms of use — use it only for personal, non-commercial listening.
+
+## About Spotify downloads
+
+Tracks downloaded inside Spotify are encrypted and can't be opened by any other app. That's why DeBox imports
+playlists by song titles instead and can import regular audio files from the phone.
+
+## Project structure
 
 ```
 app/src/main/java/com/debox/app/
-├── DeBoxApp.kt              контейнер залежностей
 ├── data/
-│   ├── AudiusApi.kt         запити до Audius (пошук, тренди, плейлисти, стрім)
-│   ├── AuthRepository.kt    реєстрація/вхід (пошта + пароль)
-│   ├── LibraryRepository.kt офлайн-бібліотека
-│   ├── DownloadWorker.kt    фонове завантаження (WorkManager)
-│   ├── SettingsRepository.kt ключ API, сесія (DataStore)
-│   └── db/Database.kt       Room: користувачі, треки, плейлисти
-├── player/                  Media3 ExoPlayer + MediaSession (фонове відтворення)
-└── ui/                      Jetpack Compose екрани
+│   ├── AudiusApi.kt          Audius: trending, search, playlists, stream
+│   ├── SoundCloudApi.kt      SoundCloud (api-v2): client_id, search, playlists, streams, saving
+│   ├── NewPipeSource.kt      YouTube Music and Bandcamp via NewPipeExtractor
+│   ├── Catalog.kt            single entry point to all sources + Spotify / CSV import
+│   ├── AuthRepository.kt     email/password + Google (Credential Manager)
+│   ├── LibraryRepository.kt  offline library, file import, music on the phone
+│   ├── DownloadWorker.kt     background downloads (WorkManager)
+│   └── SettingsRepository.kt keys, source, session
+├── player/                   Media3 ExoPlayer (+HLS)
+└── ui/                       Jetpack Compose (Unbounded + Manrope fonts)
 ```
 
-## Примітки
-
-- Акаунти локальні: зареєстрований на одному телефоні акаунт не з'явиться на іншому. Для спільних акаунтів між
-  пристроями потрібен сервер (наприклад, Firebase Authentication). Його можна підключити замість `AuthRepository`.
-- Release-APK підписаний debug-ключем, щоб його можна було встановити одразу. Для Google Play потрібен власний ключ підпису.
-- Музика належить виконавцям на Audius. Застосунок лише відтворює її через офіційне API.
+Unbounded and Manrope fonts are licensed under the SIL Open Font License.

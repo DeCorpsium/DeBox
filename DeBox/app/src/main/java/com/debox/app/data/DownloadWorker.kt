@@ -21,8 +21,8 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * Фонове завантаження треків плейлиста для офлайн-прослуховування.
- * Вже завантажені треки пропускаються, тож повторний запуск просто докачує решту.
+ * Background download of playlist tracks for offline listening.
+ * Already downloaded tracks are skipped, so re-running just fetches the rest.
  */
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
@@ -32,7 +32,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val dao = c.db.libraryDao()
         val playlist = dao.getPlaylist(playlistId) ?: return Result.success()
 
-        // Обкладинка плейлиста
+        // Playlist artwork
         if (playlist.artworkUrl != null && (playlist.artPath == null || !File(playlist.artPath).exists())) {
             runCatching {
                 val f = File(c.library.artDir, "pl_${safe(playlist.id)}.jpg")
@@ -45,9 +45,14 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         for (t in dao.getPlaylistTracks(playlistId)) {
             if (isStopped) break
             if (t.filePath != null && File(t.filePath).exists()) continue
+            val source = sourceOfId(t.id)
+            if (!source.downloadable) continue
             try {
-                val audio = File(c.library.musicDir, "${safe(t.id)}.mp3")
-                download(c.http, c.api.streamUrl(t.id), audio)
+                val audio = when (source) {
+                    Source.SOUNDCLOUD -> c.soundCloud.download(t.id, c.library.musicDir, safe(t.id))
+                    Source.YOUTUBE, Source.BANDCAMP -> c.newPipe.download(t.id, c.library.musicDir, safe(t.id))
+                    else -> File(c.library.musicDir, "${safe(t.id)}.mp3").also { download(c.http, c.api.streamUrl(t.id), it) }
+                }
                 val art = t.artworkUrl?.let { url ->
                     runCatching {
                         val f = File(c.library.artDir, "${safe(t.id)}.jpg")
@@ -69,7 +74,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val tmp = File(dest.parentFile, dest.name + ".part")
         http.newCall(Request.Builder().url(url).build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            val body = resp.body ?: throw IOException("Порожня відповідь")
+            val body = resp.body ?: throw IOException("Empty response")
             tmp.outputStream().use { out -> body.byteStream().copyTo(out) }
         }
         if (dest.exists()) dest.delete()

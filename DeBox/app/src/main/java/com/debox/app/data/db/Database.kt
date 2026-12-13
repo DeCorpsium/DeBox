@@ -12,6 +12,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Update
 import com.debox.app.data.Playlist
 import com.debox.app.data.Track
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +25,9 @@ data class UserEntity(
     val salt: String,
     val hash: String,
     val createdAt: Long,
+    /** "email" or "google" */
+    val provider: String = "email",
+    val photoUrl: String? = null,
 )
 
 @Entity(tableName = "tracks")
@@ -89,8 +93,14 @@ interface UserDao {
     @Query("SELECT * FROM users WHERE email = :email LIMIT 1")
     suspend fun find(email: String): UserEntity?
 
+    @Query("SELECT * FROM users WHERE email = :email LIMIT 1")
+    fun observe(email: String): Flow<UserEntity?>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(user: UserEntity)
+
+    @Update
+    suspend fun update(user: UserEntity)
 }
 
 private const val PLAYLIST_PROGRESS_SELECT = """
@@ -178,7 +188,7 @@ interface LibraryDao {
 
 @Database(
     entities = [UserEntity::class, TrackEntity::class, PlaylistEntity::class, PlaylistTrackRef::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {

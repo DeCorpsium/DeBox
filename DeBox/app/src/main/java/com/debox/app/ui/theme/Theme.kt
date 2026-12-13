@@ -4,48 +4,84 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.debox.app.R
 
-val DeBoxRed = Color(0xFFFF1744)
-val Bg = Color(0xFF000000)
-val Surface1 = Color(0xFF0F0F0F)
-val Surface2 = Color(0xFF1F1F1F)
-val Surface3 = Color(0xFF2A2A2A)
-val TextSecondary = Color(0xFFAAAAAA)
+// ---------- DeBox palette ----------
+val Night = Color(0xFF0B0719)          // main background
+val Aqua = Color(0xFF00F5D4)           // neon accent
+val OnAqua = Color(0xFF0B0719)         // text on accent
+val Card = Color(0xFF15102B)           // cards
+val CardHigh = Color(0xFF1E1740)       // raised elements
+val Stroke = Color(0xFF2D2556)         // outlines
+val Muted = Color(0xFF9C95BF)          // secondary text
+val Haze = Color(0xFF6B5BD6)           // violet highlight for gradients
+val AquaSoft = Aqua.copy(alpha = 0.14f)
+val Danger = Color(0xFFFF5C8A)
+val SoundCloudOrange = Color(0xFFFF7A1A)
+val YouTubeRed = Color(0xFFFF2D55)
+val BandcampBlue = Color(0xFF4FA3D9)
+
+val AquaGradient = Brush.linearGradient(listOf(Aqua, Color(0xFF3FA9FF), Haze))
+val NightGlow = Brush.verticalGradient(listOf(Color(0xFF1A1240), Night))
+
+// ---------- Fonts ----------
+val Display = FontFamily(
+    Font(R.font.unbounded_bold, FontWeight.Bold),
+    Font(R.font.unbounded_extrabold, FontWeight.ExtraBold),
+)
+val Body = FontFamily(
+    Font(R.font.manrope_regular, FontWeight.Normal),
+    Font(R.font.manrope_medium, FontWeight.Medium),
+    Font(R.font.manrope_semibold, FontWeight.SemiBold),
+    Font(R.font.manrope_bold, FontWeight.Bold),
+    Font(R.font.manrope_extrabold, FontWeight.ExtraBold),
+)
 
 private val colors = darkColorScheme(
-    primary = Color.White,
-    onPrimary = Color.Black,
-    secondary = DeBoxRed,
+    primary = Aqua,
+    onPrimary = OnAqua,
+    primaryContainer = AquaSoft,
+    onPrimaryContainer = Aqua,
+    secondary = Haze,
     onSecondary = Color.White,
-    tertiary = DeBoxRed,
-    background = Bg,
+    tertiary = Aqua,
+    background = Night,
     onBackground = Color.White,
-    surface = Surface1,
+    surface = Card,
     onSurface = Color.White,
-    surfaceVariant = Surface2,
-    onSurfaceVariant = TextSecondary,
-    surfaceContainer = Surface1,
-    surfaceContainerHigh = Surface2,
-    surfaceContainerHighest = Surface3,
-    secondaryContainer = Surface3,
+    surfaceVariant = CardHigh,
+    onSurfaceVariant = Muted,
+    surfaceContainer = Card,
+    surfaceContainerHigh = CardHigh,
+    surfaceContainerHighest = Stroke,
+    surfaceContainerLow = Card,
+    secondaryContainer = CardHigh,
     onSecondaryContainer = Color.White,
-    outline = Color(0xFF3D3D3D),
-    error = Color(0xFFFF6E6E),
+    outline = Stroke,
+    outlineVariant = Stroke,
+    error = Danger,
 )
 
 private val typography = Typography(
-    headlineMedium = TextStyle(fontSize = 26.sp, fontWeight = FontWeight.Bold),
-    headlineSmall = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold),
-    titleLarge = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold),
-    titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
-    bodyLarge = TextStyle(fontSize = 15.sp),
-    bodyMedium = TextStyle(fontSize = 14.sp),
-    bodySmall = TextStyle(fontSize = 12.sp),
-    labelLarge = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+    displaySmall = TextStyle(fontFamily = Display, fontWeight = FontWeight.ExtraBold, fontSize = 30.sp, letterSpacing = (-0.5).sp),
+    headlineMedium = TextStyle(fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 24.sp, letterSpacing = (-0.3).sp),
+    headlineSmall = TextStyle(fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 19.sp, letterSpacing = (-0.2).sp),
+    titleLarge = TextStyle(fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 18.sp),
+    titleMedium = TextStyle(fontFamily = Body, fontWeight = FontWeight.Bold, fontSize = 16.sp),
+    titleSmall = TextStyle(fontFamily = Body, fontWeight = FontWeight.Bold, fontSize = 14.sp),
+    bodyLarge = TextStyle(fontFamily = Body, fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
+    bodyMedium = TextStyle(fontFamily = Body, fontWeight = FontWeight.Medium, fontSize = 13.sp),
+    bodySmall = TextStyle(fontFamily = Body, fontWeight = FontWeight.Medium, fontSize = 12.sp),
+    labelLarge = TextStyle(fontFamily = Body, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp),
+    labelMedium = TextStyle(fontFamily = Body, fontWeight = FontWeight.Bold, fontSize = 12.sp),
+    labelSmall = TextStyle(fontFamily = Body, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 1.2.sp),
 )
 
 @Composable

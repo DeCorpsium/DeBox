@@ -6,12 +6,15 @@ import android.net.Uri
 import androidx.core.os.bundleOf
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.debox.app.AppContainer
+import com.debox.app.data.Source
 import com.debox.app.data.Track
+import com.debox.app.data.sourceOfId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,7 +39,7 @@ data class PlayerState(
     val index: Int = 0,
 )
 
-/** Обгортка над MediaController для інтерфейсу. */
+/** Wrapper around MediaController for the UI. */
 class PlayerConnection(private val context: Context, private val c: AppContainer) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -50,7 +53,7 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         override fun onEvents(player: Player, events: Player.Events) = sync()
 
         override fun onPlayerError(error: PlaybackException) {
-            c.messages.tryEmit("Не вдалося відтворити трек")
+            c.messages.tryEmit("Could not play the track")
             val p = controller ?: return
             if (p.hasNextMediaItem()) {
                 p.seekToNextMediaItem()
@@ -102,23 +105,25 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         )
     }
 
-    /** Відтворити список з певного треку. Офлайн — лише завантажені треки. */
+    /** Play a list starting from a given track. Offline — only downloads and music on the phone. */
     fun playQueue(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return
         scope.launch {
+            val startTrack = tracks.getOrNull(startIndex) ?: tracks.first()
             val local = c.library.localFiles(tracks.map { it.id })
             val online = c.connectivity.isOnline.value
-            val startId = tracks.getOrNull(startIndex)?.id
-            val playable = if (online) tracks else tracks.filter { local.containsKey(it.id) }
+            val playable = if (online) tracks else tracks.filter {
+                local.containsKey(it.id) || it.source == Source.DEVICE
+            }
             if (playable.isEmpty()) {
-                c.messages.tryEmit("Немає мережі, а ці треки не завантажені")
+                c.messages.tryEmit("No network, and these tracks aren't downloaded")
                 return@launch
             }
             val items = playable.map { buildItem(it, local[it.id]?.filePath, local[it.id]?.artPath) }
-            val start = playable.indexOfFirst { it.id == startId }.coerceAtLeast(0)
+            val start = playable.indexOfFirst { it.id == startTrack.id }.coerceAtLeast(0)
             withController { p ->
                 p.shuffleModeEnabled = shuffle
-                p.setMediaItems(items, if (shuffle && startId == null) 0 else start, 0L)
+                p.setMediaItems(items, start, 0L)
                 p.prepare()
                 p.play()
             }
@@ -131,8 +136,8 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
     private fun enqueue(track: Track, next: Boolean) {
         scope.launch {
             val local = c.library.localFiles(listOf(track.id))[track.id]
-            if (local == null && !c.connectivity.isOnline.value) {
-                c.messages.tryEmit("Трек не завантажено, а мережі немає")
+            if (local == null && track.source != Source.DEVICE && !c.connectivity.isOnline.value) {
+                c.messages.tryEmit("The track isn't downloaded and there's no network")
                 return@launch
             }
             val item = buildItem(track, local?.filePath, local?.artPath)
@@ -146,12 +151,17 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
                 } else {
                     p.addMediaItem(item)
                 }
-                c.messages.tryEmit(if (next) "Гратиме наступним" else "Додано в чергу")
+                c.messages.tryEmit(if (next) "Playing next" else "Added to queue")
             }
         }
     }
 
-    fun togglePlay() = withController { if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() } }
+    fun togglePlay() = withController {
+        if (it.isPlaying) it.pause() else {
+            if (it.playbackState == Player.STATE_IDLE) it.prepare()
+            it.play()
+        }
+    }
     fun next() = withController { if (it.hasNextMediaItem()) it.seekToNextMediaItem() }
     fun previous() = withController { it.seekToPrevious() }
     fun seekTo(ms: Long) = withController {
@@ -170,13 +180,19 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
     fun stop() = withController { it.stop(); it.clearMediaItems() }
 
     private fun buildItem(t: Track, filePath: String?, artPath: String?): MediaItem {
-        val uri: Uri = if (filePath != null) Uri.fromFile(File(filePath)) else Uri.parse(c.api.streamUrl(t.id))
+        val uri: Uri = when {
+            filePath != null -> Uri.fromFile(File(filePath))
+            t.source == Source.DEVICE && t.streamUri != null -> Uri.parse(t.streamUri)
+            t.source == Source.SOUNDCLOUD -> PlaybackService.soundCloudUri(t.id)
+            t.source == Source.YOUTUBE || t.source == Source.BANDCAMP -> PlaybackService.newPipeUri(t.id)
+            else -> Uri.parse(c.api.streamUrl(t.id))
+        }
         val art: Uri? = when {
             artPath != null && File(artPath).exists() -> Uri.fromFile(File(artPath))
             t.artworkUrl != null -> Uri.parse(t.artworkUrl)
             else -> null
         }
-        return MediaItem.Builder()
+        val builder = MediaItem.Builder()
             .setMediaId(t.id)
             .setUri(uri)
             .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
@@ -185,11 +201,23 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
                     .setTitle(t.title)
                     .setArtist(t.artist)
                     .setArtworkUri(art)
-                    .setExtras(bundleOf(EXTRA_DURATION to t.durationSec))
+                    .setExtras(
+                        bundleOf(
+                            EXTRA_DURATION to t.durationSec,
+                            EXTRA_SOURCE to t.source.name,
+                            EXTRA_LINK to t.permalink,
+                            EXTRA_STREAM to t.streamUri,
+                        )
+                    )
                     .build()
             )
-            .build()
+        if (t.source == Source.SOUNDCLOUD && filePath == null) builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        return builder.build()
     }
+
+    private fun sourceOf(item: MediaItem): Source =
+        item.mediaMetadata.extras?.getString(EXTRA_SOURCE)?.let { name -> runCatching { Source.valueOf(name) }.getOrNull() }
+            ?: sourceOfId(item.mediaId)
 
     private fun MediaItem.toTrack() = Track(
         id = mediaId,
@@ -197,9 +225,15 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         artist = mediaMetadata.artist?.toString().orEmpty(),
         artworkUrl = mediaMetadata.artworkUri?.toString(),
         durationSec = mediaMetadata.extras?.getInt(EXTRA_DURATION) ?: 0,
+        source = sourceOf(this),
+        permalink = mediaMetadata.extras?.getString(EXTRA_LINK),
+        streamUri = mediaMetadata.extras?.getString(EXTRA_STREAM),
     )
 
     private companion object {
         const val EXTRA_DURATION = "debox_duration"
+        const val EXTRA_SOURCE = "debox_source"
+        const val EXTRA_LINK = "debox_link"
+        const val EXTRA_STREAM = "debox_stream"
     }
 }

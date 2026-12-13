@@ -1,5 +1,10 @@
 package com.debox.app.ui.playlist
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,17 +24,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,7 +43,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,17 +56,29 @@ import androidx.lifecycle.viewModelScope
 import com.debox.app.AppContainer
 import com.debox.app.data.LibraryRepository
 import com.debox.app.data.Playlist
+import com.debox.app.data.Source
+import com.debox.app.data.downloadable
+import com.debox.app.data.title
 import com.debox.app.data.Track
 import com.debox.app.data.formatDuration
 import com.debox.app.data.friendly
+import com.debox.app.data.sourceOfId
 import com.debox.app.ui.LocalPlayer
 import com.debox.app.ui.appViewModel
 import com.debox.app.ui.components.Artwork
 import com.debox.app.ui.components.CenterMessage
+import com.debox.app.ui.components.NeonButton
 import com.debox.app.ui.components.TrackRow
 import com.debox.app.ui.components.rememberTrackActions
-import com.debox.app.ui.theme.Surface2
-import com.debox.app.ui.theme.TextSecondary
+import com.debox.app.ui.theme.Aqua
+import com.debox.app.ui.theme.Card
+import com.debox.app.ui.theme.CardHigh
+import com.debox.app.ui.theme.Muted
+import com.debox.app.ui.theme.Night
+import com.debox.app.ui.theme.OnAqua
+import com.debox.app.ui.theme.SoundCloudOrange
+import com.debox.app.ui.theme.Stroke
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,6 +96,7 @@ class PlaylistViewModel(private val c: AppContainer, val id: String) : ViewModel
         val fromCache: Boolean = false,
     )
 
+    val source: Source = sourceOfId(id)
     private val _state = MutableStateFlow(UiState())
     val state = _state.asStateFlow()
 
@@ -87,19 +106,22 @@ class PlaylistViewModel(private val c: AppContainer, val id: String) : ViewModel
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
     val online = c.connectivity.isOnline
 
-    private var localJob: kotlinx.coroutines.Job? = null
+    private var localJob: Job? = null
 
     init { load() }
+
+    private val isService get() = id == LibraryRepository.SINGLES_ID || id == LibraryRepository.IMPORTED_ID || id.startsWith("import:")
+
+    /** Whether this playlist can be saved to the phone. */
+    val canDownload: Boolean get() = id.startsWith("import:") || source.downloadable && !isService
 
     fun load() {
         localJob?.cancel()
         _state.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
-            val isSingles = id == LibraryRepository.SINGLES_ID
-            if (!isSingles && online.value) {
+            if (!isService && online.value) {
                 try {
-                    val p = c.api.playlist(id)
-                    val tracks = c.api.playlistTracks(id)
+                    val (p, tracks) = c.catalog.playlist(id) to c.catalog.playlistTracks(id)
                     _state.value = UiState(loading = false, playlist = p.copy(trackCount = tracks.size), tracks = tracks)
                     return@launch
                 } catch (e: Exception) {
@@ -112,13 +134,16 @@ class PlaylistViewModel(private val c: AppContainer, val id: String) : ViewModel
             if (!loadLocal()) {
                 _state.value = UiState(
                     loading = false,
-                    error = if (isSingles) "Тут поки порожньо" else "Плейлист не завантажено, а мережі немає",
+                    error = when {
+                        isService -> "Nothing here yet"
+                        else -> "Playlist isn't downloaded and there's no network"
+                    },
                 )
             }
         }
     }
 
-    /** Показуємо збережену копію: оновлюється наживо під час завантаження. */
+    /** Saved copy: updates live while downloading. */
     private suspend fun loadLocal(): Boolean {
         val saved = c.library.observePlaylist(id).first() ?: return false
         localJob?.cancel()
@@ -138,20 +163,21 @@ class PlaylistViewModel(private val c: AppContainer, val id: String) : ViewModel
     fun downloadAll() {
         val s = _state.value
         val p = s.playlist ?: return
+        if (!canDownload) return
         if (!online.value) {
-            c.messages.tryEmit("Немає мережі")
+            c.messages.tryEmit("No network")
             return
         }
         viewModelScope.launch {
             c.library.downloadPlaylist(p, s.tracks)
-            c.messages.tryEmit("Плейлист завантажується для офлайн-прослуховування")
+            c.messages.tryEmit("Playlist is downloading for offline")
         }
     }
 
     fun removeDownload(onDone: () -> Unit) {
         viewModelScope.launch {
             c.library.deletePlaylist(id)
-            c.messages.tryEmit("Плейлист видалено з пристрою")
+            c.messages.tryEmit("Playlist removed from device")
             if (_state.value.fromCache) onDone()
         }
     }
@@ -166,141 +192,180 @@ fun PlaylistScreen(id: String, contentPadding: PaddingValues, onBack: () -> Unit
     val player = LocalPlayer.current
     val playerState by player.state.collectAsStateWithLifecycle()
     val actions = rememberTrackActions()
+    val context = LocalContext.current
     var confirmDelete by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.statusBarsPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
-        }
-
+    Box(Modifier.fillMaxSize()) {
         val playlist = state.playlist
         when {
             state.loading && playlist == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color.White)
+                CircularProgressIndicator(color = Aqua)
             }
-            playlist == null -> CenterMessage(state.error ?: "Помилка") {
-                Button(onClick = vm::load) { Text("Спробувати знову") }
+            playlist == null -> Column(Modifier.fillMaxSize().statusBarsPadding().padding(top = 56.dp)) {
+                CenterMessage(state.error ?: "Error") { NeonButton("Try again", onClick = vm::load) }
             }
             else -> LazyColumn(
                 contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding() + 16.dp),
             ) {
                 item {
-                    Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Artwork(playlist.artworkUrl, Modifier.size(230.dp), RoundedCornerShape(8.dp))
-                        Spacer(Modifier.height(18.dp))
-                        Text(
-                            playlist.name, style = MaterialTheme.typography.headlineMedium,
-                            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    // Header with a soft "glow" behind the artwork
+                    Box(Modifier.fillMaxWidth()) {
+                        Artwork(
+                            playlist.artworkUrl,
+                            Modifier.fillMaxWidth().height(330.dp),
+                            RoundedCornerShape(bottomStart = 36.dp, bottomEnd = 36.dp),
                         )
-                        if (playlist.owner.isNotBlank()) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(playlist.owner, style = MaterialTheme.typography.titleMedium)
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        val totalSec = state.tracks.sumOf { it.durationSec }
-                        Text(
-                            "Плейлист • ${state.tracks.size} треків • ${formatDuration(totalSec)}",
-                            color = TextSecondary, style = MaterialTheme.typography.bodyMedium,
+                        Box(
+                            Modifier.fillMaxWidth().height(330.dp).background(
+                                Brush.verticalGradient(0f to Night.copy(alpha = 0.35f), 0.55f to Night.copy(alpha = 0.6f), 1f to Night)
+                            )
                         )
-                        Spacer(Modifier.height(18.dp))
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        Column(
+                            Modifier.fillMaxWidth().statusBarsPadding().padding(top = 64.dp, start = 24.dp, end = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            DownloadButton(
+                            Artwork(
+                                playlist.artworkUrl,
+                                Modifier.size(190.dp).border(2.dp, Aqua.copy(alpha = 0.6f), RoundedCornerShape(28.dp)),
+                                RoundedCornerShape(28.dp),
+                            )
+                            Spacer(Modifier.height(18.dp))
+                            Text(
+                                playlist.name, style = MaterialTheme.typography.headlineMedium,
+                                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            )
+                            if (playlist.owner.isNotBlank()) {
+                                Text(playlist.owner, style = MaterialTheme.typography.titleMedium, color = Aqua)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            val totalSec = state.tracks.sumOf { it.durationSec }
+                            Text(
+                                "${state.tracks.size} tracks · ${formatDuration(totalSec)}" +
+                                    if (vm.source != Source.AUDIUS && !vm.id.startsWith("import:") && !vm.id.startsWith("__")) " · ${vm.source.title}" else "",
+                                color = Muted,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        // Play
+                        Row(
+                            Modifier
+                                .weight(1f)
+                                .height(54.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Aqua)
+                                .clickable { player.playQueue(state.tracks, 0) },
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, null, tint = OnAqua)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Listen", style = MaterialTheme.typography.labelLarge, color = OnAqua)
+                        }
+                        RoundAction(Icons.Filled.Shuffle, "Shuffle") { player.playQueue(state.tracks.shuffled(), 0) }
+                        if (vm.canDownload) {
+                            DownloadAction(
                                 downloaded = download?.downloaded ?: 0,
                                 total = download?.total ?: 0,
                                 saved = download != null,
                                 onDownload = vm::downloadAll,
                                 onDelete = { confirmDelete = true },
                             )
-                            FilledIconButton(
-                                onClick = { player.playQueue(state.tracks, 0) },
-                                modifier = Modifier.size(64.dp),
-                                shape = CircleShape,
-                                colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = Color.White, contentColor = Color.Black,
-                                ),
-                            ) { Icon(Icons.Filled.PlayArrow, "Грати", Modifier.size(36.dp)) }
-                            FilledIconButton(
-                                onClick = { player.playQueue(state.tracks.shuffled(), 0) },
-                                modifier = Modifier.size(48.dp),
-                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Surface2),
-                            ) { Icon(Icons.Filled.Shuffle, "Перемішати", tint = Color.White) }
                         }
-                        Spacer(Modifier.height(12.dp))
+                        if (vm.source == Source.SOUNDCLOUD || vm.source == Source.YOUTUBE || vm.source == Source.BANDCAMP) {
+                            playlist.permalink?.let { link ->
+                                RoundAction(Icons.AutoMirrored.Filled.OpenInNew, "Open in ${vm.source.title}") {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+                                }
+                            }
+                        }
                     }
                 }
-                if (state.tracks.isEmpty()) item { CenterMessage("У плейлисті немає треків") }
+                if (state.tracks.isEmpty()) item { CenterMessage("No tracks here yet") }
                 itemsIndexed(state.tracks, key = { i, t -> "$i:${t.id}" }) { i, t ->
                     val isDl = t.id in downloadedIds
                     TrackRow(
                         track = t,
                         downloaded = isDl,
                         isCurrent = playerState.current?.id == t.id,
+                        isPlaying = playerState.isPlaying,
                         onClick = { player.playQueue(state.tracks, i) },
                         actions = actions(t, isDl),
                     )
                 }
             }
         }
+
+        // "Back" button above everything
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier
+                .statusBarsPadding()
+                .padding(10.dp)
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(Night.copy(alpha = 0.6f)),
+        ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
     }
 
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Видалити із завантажень?") },
-            text = { Text("Треки цього плейлиста буде видалено з пристрою. Онлайн вони й надалі доступні.") },
+            containerColor = CardHigh,
+            title = { Text("Remove from device?") },
+            text = { Text("This playlist's files will be removed from your phone. It stays available online.") },
             confirmButton = {
-                TextButton(onClick = { confirmDelete = false; vm.removeDownload(onBack) }) { Text("Видалити") }
+                TextButton(onClick = { confirmDelete = false; vm.removeDownload(onBack) }) { Text("Delete", color = Aqua) }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Скасувати") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel", color = Muted) } },
         )
     }
 }
 
 @Composable
-private fun DownloadButton(
+private fun RoundAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(54.dp)
+            .clip(CircleShape)
+            .background(Card)
+            .border(1.dp, Stroke, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, tint = Color.White) }
+}
+
+@Composable
+private fun DownloadAction(
     downloaded: Int,
     total: Int,
     saved: Boolean,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
-        when {
-            saved && total > 0 && downloaded >= total -> {
-                FilledIconButton(
-                    onClick = onDelete, modifier = Modifier.size(48.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Surface2),
-                ) { Icon(Icons.Filled.DownloadDone, "Завантажено", tint = Color.White) }
-                Text("Офлайн", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-            }
-            saved -> {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(48.dp)) {
-                    CircularProgressIndicator(
-                        progress = { if (total == 0) 0f else downloaded.toFloat() / total },
-                        color = Color.White,
-                        trackColor = Surface2,
-                        modifier = Modifier.size(44.dp),
-                    )
-                    IconButton(onClick = onDelete) {
-                        Text("$downloaded", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                Text("$downloaded/$total", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-            }
-            else -> {
-                FilledIconButton(
-                    onClick = onDownload, modifier = Modifier.size(48.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Surface2),
-                ) { Icon(Icons.Outlined.Download, "Завантажити", tint = Color.White) }
-                Text("Завантажити", style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 1)
-            }
+    when {
+        saved && total > 0 && downloaded >= total -> Box(
+            Modifier.size(54.dp).clip(CircleShape).background(Aqua.copy(alpha = 0.16f))
+                .border(1.dp, Aqua, CircleShape).clickable(onClick = onDelete),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.CloudDone, "Offline", tint = Aqua) }
+        saved -> Box(
+            Modifier.size(54.dp).clip(CircleShape).background(Card).clickable(onClick = onDelete),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator(
+                progress = { if (total == 0) 0f else downloaded.toFloat() / total },
+                color = Aqua, trackColor = Stroke, modifier = Modifier.size(48.dp), strokeWidth = 3.dp,
+            )
+            Text("$downloaded", style = MaterialTheme.typography.labelMedium, color = Aqua)
         }
+        else -> RoundAction(Icons.Outlined.CloudDownload, "Download", onDownload)
     }
 }

@@ -12,23 +12,33 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -41,10 +51,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -62,29 +75,36 @@ import com.debox.app.container
 import com.debox.app.player.PlayerConnection
 import com.debox.app.ui.auth.AuthScreen
 import com.debox.app.ui.home.HomeScreen
+import com.debox.app.ui.importer.ImportScreen
 import com.debox.app.ui.library.LibraryScreen
 import com.debox.app.ui.player.FullPlayer
 import com.debox.app.ui.player.MiniPlayer
 import com.debox.app.ui.playlist.PlaylistScreen
 import com.debox.app.ui.search.SearchScreen
 import com.debox.app.ui.settings.SettingsScreen
+import com.debox.app.ui.theme.Aqua
+import com.debox.app.ui.theme.Card
+import com.debox.app.ui.theme.CardHigh
 import com.debox.app.ui.theme.DeBoxTheme
-import com.debox.app.ui.theme.Surface1
+import com.debox.app.ui.theme.Muted
+import com.debox.app.ui.theme.Night
+import com.debox.app.ui.theme.OnAqua
+import com.debox.app.ui.theme.Stroke
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         setContent { DeBoxTheme { DeBoxRoot() } }
     }
 }
 
-val LocalPlayer = staticCompositionLocalOf<PlayerConnection> { error("PlayerConnection не надано") }
+val LocalPlayer = staticCompositionLocalOf<PlayerConnection> { error("PlayerConnection not provided") }
 
-/** ViewModel з доступом до контейнера залежностей. */
+/** ViewModel with access to the dependency container. */
 @Composable
 inline fun <reified VM : ViewModel> appViewModel(
     key: String? = null,
@@ -104,21 +124,23 @@ fun DeBoxRoot() {
         LaunchedEffect(Unit) { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
     }
 
-    if (session == null) {
-        AuthScreen()
-    } else {
-        CompositionLocalProvider(LocalPlayer provides c.player) {
-            MainScaffold(c)
+    Box(Modifier.fillMaxSize().background(Night)) {
+        if (session == null) {
+            AuthScreen()
+        } else {
+            CompositionLocalProvider(LocalPlayer provides c.player) {
+                MainScaffold(c)
+            }
         }
     }
 }
 
-private data class Tab(val route: String, val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
+private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
 private val tabs = listOf(
-    Tab("home", "Головна", Icons.Outlined.Home, Icons.Filled.Home),
-    Tab("search", "Пошук", Icons.Outlined.Search, Icons.Filled.Search),
-    Tab("library", "Бібліотека", Icons.Outlined.LibraryMusic, Icons.Filled.LibraryMusic),
+    Tab("home", "Wave", Icons.Outlined.GraphicEq),
+    Tab("search", "Search", Icons.Outlined.TravelExplore),
+    Tab("library", "Library", Icons.Outlined.Explore),
 )
 
 @Composable
@@ -137,71 +159,79 @@ private fun MainScaffold(c: AppContainer) {
     }
 
     val backStack by nav.currentBackStackEntryAsState()
-
     BackHandler(enabled = expanded) { expanded = false }
 
+    // The floating bottom bar + mini player take space — pass it to screens as padding.
+    val bottomSpace = if (playerState.current != null) 172.dp else 100.dp
+    val contentPadding = PaddingValues(bottom = bottomSpace)
+
     Box(Modifier.fillMaxSize()) {
-        Scaffold(
-            containerColor = Color.Black,
-            snackbarHost = { SnackbarHost(snackbar) },
-            contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
-            bottomBar = {
-                Column {
-                    MiniPlayer(playerState, player, onExpand = { expanded = true })
-                    NavigationBar(containerColor = Surface1) {
-                        tabs.forEach { tab ->
-                            val selected = backStack?.destination?.hierarchy?.any { it.route == tab.route } == true
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { nav.navigateTab(tab.route) },
-                                icon = { Icon(if (selected) tab.selectedIcon else tab.icon, tab.label) },
-                                label = { Text(tab.label) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = Color.White,
-                                    selectedTextColor = Color.White,
-                                    indicatorColor = Color(0xFF2A2A2A),
-                                    unselectedIconColor = Color(0xFFAAAAAA),
-                                    unselectedTextColor = Color(0xFFAAAAAA),
-                                ),
-                            )
-                        }
-                    }
-                }
-            },
-        ) { padding ->
-            NavHost(navController = nav, startDestination = "home") {
-                composable("home") {
-                    HomeScreen(
-                        contentPadding = padding,
-                        onOpenPlaylist = { nav.navigate("playlist/${Uri.encode(it)}") },
-                        onSearch = { nav.navigateTab("search") },
-                        onSettings = { nav.navigate("settings") },
-                    )
-                }
-                composable("search") {
-                    SearchScreen(
-                        contentPadding = padding,
-                        onOpenPlaylist = { nav.navigate("playlist/${Uri.encode(it)}") },
-                    )
-                }
-                composable("library") {
-                    LibraryScreen(
-                        contentPadding = padding,
-                        onOpenPlaylist = { nav.navigate("playlist/${Uri.encode(it)}") },
-                        onSettings = { nav.navigate("settings") },
-                    )
-                }
-                composable(
-                    "playlist/{id}",
-                    arguments = listOf(navArgument("id") { type = NavType.StringType }),
-                ) { entry ->
-                    val id = entry.arguments?.getString("id").orEmpty()
-                    PlaylistScreen(id = id, contentPadding = padding, onBack = { nav.popBackStack() })
-                }
-                composable("settings") {
-                    SettingsScreen(contentPadding = padding, onBack = { nav.popBackStack() })
-                }
+        NavHost(navController = nav, startDestination = "home", modifier = Modifier.fillMaxSize()) {
+            composable("home") {
+                HomeScreen(
+                    contentPadding = contentPadding,
+                    onOpenPlaylist = { nav.navigate("playlist/${Uri.encode(it)}") },
+                    onSettings = { nav.navigate("settings") },
+                )
             }
+            composable("search") {
+                SearchScreen(
+                    contentPadding = contentPadding,
+                    onOpenPlaylist = { nav.navigate("playlist/${Uri.encode(it)}") },
+                    onSettings = { nav.navigate("settings") },
+                )
+            }
+            composable("library") {
+                LibraryScreen(
+                    contentPadding = contentPadding,
+                    onOpenPlaylist = { nav.navigate("playlist/${Uri.encode(it)}") },
+                    onSettings = { nav.navigate("settings") },
+                    onImport = { nav.navigate("import") },
+                )
+            }
+            composable("import") {
+                ImportScreen(
+                    contentPadding = contentPadding,
+                    onBack = { nav.popBackStack() },
+                    onOpenPlaylist = { id ->
+                        nav.navigate("playlist/${Uri.encode(id)}") { popUpTo("import") { inclusive = true } }
+                    },
+                )
+            }
+            composable(
+                "playlist/{id}",
+                arguments = listOf(navArgument("id") { type = NavType.StringType }),
+            ) { entry ->
+                val id = entry.arguments?.getString("id").orEmpty()
+                PlaylistScreen(id = id, contentPadding = contentPadding, onBack = { nav.popBackStack() })
+            }
+            composable("settings") {
+                SettingsScreen(contentPadding = contentPadding, onBack = { nav.popBackStack() })
+            }
+        }
+
+        // Floating bottom: mini player + navigation pill
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SnackbarHost(snackbar) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = CardHigh,
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(16.dp),
+                )
+            }
+            MiniPlayer(playerState, player, onExpand = { expanded = true })
+            FloatingNav(
+                currentIsTab = { route -> backStack?.destination?.hierarchy?.any { it.route == route } == true },
+                onSelect = { nav.navigateTab(it) },
+            )
         }
 
         AnimatedVisibility(
@@ -212,7 +242,42 @@ private fun MainScaffold(c: AppContainer) {
             FullPlayer(playerState, player, onCollapse = { expanded = false })
         }
     }
+}
 
+@Composable
+private fun FloatingNav(currentIsTab: (String) -> Boolean, onSelect: (String) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .clip(RoundedCornerShape(32.dp))
+            .background(Card.copy(alpha = 0.97f))
+            .border(1.dp, Stroke, RoundedCornerShape(32.dp))
+            .padding(6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        tabs.forEach { tab ->
+            val selected = currentIsTab(tab.route)
+            val bg by animateColorAsState(if (selected) Aqua else Color.Transparent, label = "tab")
+            Row(
+                Modifier
+                    .weight(if (selected) 1.5f else 1f)
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(bg)
+                    .clickable { onSelect(tab.route) },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(tab.icon, tab.label, tint = if (selected) OnAqua else Muted, modifier = Modifier.size(22.dp))
+                if (selected) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(tab.label, style = MaterialTheme.typography.labelLarge, color = OnAqua)
+                }
+            }
+        }
+    }
 }
 
 private fun NavHostController.navigateTab(route: String) {

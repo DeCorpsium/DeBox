@@ -15,8 +15,8 @@ import java.net.UnknownHostException
 class ApiException(val code: Int, val body: String) : IOException("HTTP $code")
 
 /**
- * Клієнт Audius REST API (https://api.audius.co/v1).
- * Ключ API, Bearer-токен і хост беруться з налаштувань, тож користувач може змінити їх у будь-який момент.
+ * Audius REST API client (https://api.audius.co/v1).
+ * The API key, Bearer token and host come from Settings, so the user can change them at any time.
  */
 class AudiusApi(
     private val http: OkHttpClient,
@@ -82,21 +82,21 @@ class AudiusApi(
             .filter { it.isStreamable != false }
             .map { it.toTrack() }
 
-    /** Пряме посилання на MP3-потік треку (сервер робить редирект на вузол із файлом). */
+    /** Direct link to the track's MP3 stream (the server redirects to the node with the file). */
     fun streamUrl(trackId: String): String = url("/tracks/$trackId/stream").toString()
 }
 
-/** Зрозуміле українською повідомлення про помилку. */
+/** Human-friendly error message. */
 fun Throwable.friendly(): String = when (this) {
     is ApiException -> when (code) {
-        401, 403 -> "Audius відхилив ключ API (код $code). Перевірте ключ у налаштуваннях."
-        404 -> "Не знайдено"
-        429 -> "Забагато запитів. Спробуйте трохи пізніше."
-        else -> "Помилка сервера Audius ($code)"
+        401, 403 -> "The service rejected the API key (code $code). Check the keys in Settings."
+        404 -> "Not found"
+        429 -> "Too many requests. Try again a bit later."
+        else -> "Server error ($code)"
     }
-    is UnknownHostException -> "Немає з'єднання з інтернетом"
-    is SocketTimeoutException -> "Сервер не відповідає"
-    is SerializationException -> "Неочікувана відповідь сервера"
-    is IllegalArgumentException -> "Некоректна адреса API у налаштуваннях"
-    else -> message ?: "Невідома помилка"
+    is UnknownHostException -> "No internet connection"
+    is SocketTimeoutException -> "The server isn't responding"
+    is SerializationException -> "Unexpected server response"
+    is IllegalArgumentException -> "Invalid API address in Settings"
+    else -> message ?: "Unknown error"
 }
