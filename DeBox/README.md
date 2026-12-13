@@ -37,7 +37,7 @@ refuses the update. 2.2 installs over 2.0/2.1 normally.
 Sign-in (Google or email + password) goes through Firebase project **debox-410a5**, configured by
 `app/google-services.json`. Everything is tied to your account and synced through Firestore:
 
-- saved, downloaded and imported playlists (track lists);
+- saved, downloaded and imported playlists (track lists), via the Firestore REST API;
 - the music source and Audius key settings.
 
 On a new phone, sign in with the same account: playlists come back and downloaded ones are downloaded again.

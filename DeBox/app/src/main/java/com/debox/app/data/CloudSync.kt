@@ -1,14 +1,13 @@
 package com.debox.app.data
 
+import android.content.Context
 import android.util.Base64
+import com.debox.app.R
 import com.debox.app.data.db.LibraryDao
 import com.debox.app.data.db.PlaylistEntity
 import com.debox.app.data.db.PlaylistTrackRef
 import com.debox.app.data.db.TrackEntity
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.DocumentReference
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -20,10 +19,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
+import okhttp3.OkHttpClient
 
 /**
- * Cloud sync through Firestore, tied to the Firebase account:
+ * Cloud sync through Firestore (REST API), tied to the Firebase account:
  *  - users/{uid}                    → settings (music source, Audius key)
  *  - users/{uid}/playlists/{docId}  → saved/downloaded/imported playlists with their track lists
  *
@@ -36,10 +35,11 @@ class CloudSync(
     private val dao: LibraryDao,
     private val library: LibraryRepository,
     private val settings: SettingsRepository,
-    private val context: android.content.Context,
+    private val context: Context,
+    http: OkHttpClient,
 ) {
     private val auth = FirebaseAuth.getInstance()
-    private val db = FirebaseFirestore.getInstance()
+    private val store = FirestoreRest(http, context.getString(R.string.project_id))
     private var job: Job? = null
     private var runningFor: String? = null
 
@@ -51,80 +51,93 @@ class CloudSync(
 
     fun start() {
         auth.addAuthStateListener { a ->
-            val uid = a.currentUser?.uid
-            if (uid == null) {
+            val user = a.currentUser
+            if (user == null) {
                 job?.cancel(); job = null; runningFor = null
                 known.clear()
                 _status.value = "Not signed in"
-            } else if (uid != runningFor) {
-                job?.cancel()
-                runningFor = uid
-                known.clear()
-                job = scope.launch { run(uid, a.currentUser?.email.orEmpty()) }
+            } else if (user.uid != runningFor) {
+                launchFor(user.uid, user.email.orEmpty())
             }
         }
     }
 
     /** Pull from the cloud again and push everything (button in Settings). */
     fun syncNow() {
-        val user = auth.currentUser ?: return
-        job?.cancel()
-        runningFor = user.uid
-        known.clear()
-        job = scope.launch { run(user.uid, user.email.orEmpty()) }
+        val user = auth.currentUser
+        if (user == null) {
+            _status.value = "Sign out and sign in again to turn on sync"
+            return
+        }
+        launchFor(user.uid, user.email.orEmpty())
     }
 
-    private fun userDoc(uid: String) = db.collection("users").document(uid)
+    private fun launchFor(uid: String, email: String) {
+        job?.cancel()
+        runningFor = uid
+        known.clear()
+        job = scope.launch { run(uid, email) }
+    }
 
     private suspend fun run(uid: String, email: String) {
-        val doc = userDoc(uid)
+        val userPath = "users/$uid"
         _status.value = "Syncing…"
         try {
-            pullSettings(doc)
-            pullPlaylists(doc)
-            pushPlaylists(doc)
+            pullSettings(userPath)
+            pullPlaylists(userPath)
+            pushPlaylists(userPath)
             _status.value = "Synced with $email"
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            _status.value = "Sync paused: ${e.message ?: "no connection"}. Changes will be uploaded later."
+            _status.value = "Sync paused: ${e.message ?: "no connection"}. Tap “Sync now” later."
         }
         coroutineScope {
             launch {
                 library.playlists.drop(1).debounce(3000).collect {
-                    runCatching { pushPlaylists(doc) }
-                    _status.value = "Synced with $email"
+                    try {
+                        pushPlaylists(userPath)
+                        _status.value = "Synced with $email"
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        _status.value = "Not synced yet: ${e.message ?: "no connection"}"
+                    }
                 }
             }
             launch {
                 combine(settings.source, settings.config) { s, c -> s to c }
                     .drop(1).debounce(2000)
-                    .collect { runCatching { pushSettings(doc) } }
+                    .collect { runCatching { pushSettings(userPath) } }
             }
         }
     }
 
     // ---------- Settings ----------
 
-    private suspend fun pullSettings(doc: DocumentReference) {
-        val snap = doc.get().await()
-        if (!snap.exists()) {
-            pushSettings(doc)
+    private suspend fun pullSettings(userPath: String) {
+        val doc = store.get(userPath)
+        if (doc == null) {
+            pushSettings(userPath)
             return
         }
-        snap.getString("source")?.let { name ->
+        (doc.fields["source"] as? String)?.let { name ->
             runCatching { Source.valueOf(name) }.getOrNull()?.let { settings.setSource(it) }
         }
-        val key = snap.getString("audiusKey")
+        val key = doc.fields["audiusKey"] as? String
         if (!key.isNullOrBlank()) {
-            settings.saveApi(key, snap.getString("audiusBearer").orEmpty(), snap.getString("audiusHost").orEmpty())
+            settings.saveApi(
+                key,
+                doc.fields["audiusBearer"] as? String ?: "",
+                doc.fields["audiusHost"] as? String ?: "",
+            )
         }
     }
 
-    private fun pushSettings(doc: DocumentReference) {
+    private suspend fun pushSettings(userPath: String) {
         val cfg = settings.config.value
-        // Writes are queued by Firestore when offline, so we don't wait for them.
-        doc.set(
+        store.set(
+            userPath,
             mapOf(
                 "source" to settings.source.value.name,
                 "audiusKey" to cfg.apiKey,
@@ -132,7 +145,6 @@ class CloudSync(
                 "audiusHost" to cfg.host,
                 "updatedAt" to System.currentTimeMillis(),
             ),
-            SetOptions.merge(),
         )
     }
 
@@ -167,17 +179,16 @@ class CloudSync(
         return out
     }
 
-    private suspend fun pullPlaylists(doc: DocumentReference) {
-        val snap = doc.collection("playlists").get().await()
+    private suspend fun pullPlaylists(userPath: String) {
+        val docs = store.list("$userPath/playlists")
         val localIds = dao.allPlaylists().map { it.id }.toSet()
-        for (d in snap.documents) {
-            val id = d.getString("id") ?: continue
+        for (d in docs) {
             known[d.id] = 0 // exists in the cloud
+            val id = d.fields["id"] as? String ?: continue
             if (id in localIds || !syncable(id)) continue
-            @Suppress("UNCHECKED_CAST")
-            val rawTracks = (d.get("tracks") as? List<Map<String, Any?>>).orEmpty()
             val now = System.currentTimeMillis()
-            val tracks = rawTracks.mapNotNull { m ->
+            val tracks = (d.fields["tracks"] as? List<*>).orEmpty().mapNotNull { raw ->
+                val m = raw as? Map<*, *> ?: return@mapNotNull null
                 val tid = m["id"] as? String ?: return@mapNotNull null
                 TrackEntity(
                     id = tid,
@@ -192,34 +203,33 @@ class CloudSync(
             dao.upsertPlaylist(
                 PlaylistEntity(
                     id = id,
-                    name = d.getString("name") ?: "Playlist",
-                    owner = d.getString("owner").orEmpty(),
-                    artworkUrl = d.getString("art"),
+                    name = d.fields["name"] as? String ?: "Playlist",
+                    owner = d.fields["owner"] as? String ?: "",
+                    artworkUrl = d.fields["art"] as? String,
                     artPath = null,
-                    addedAt = d.getLong("addedAt") ?: now,
+                    addedAt = (d.fields["addedAt"] as? Number)?.toLong() ?: now,
                 )
             )
             dao.insertTracksIgnore(tracks)
             dao.deleteRefs(id)
             dao.insertRefs(tracks.distinctBy { it.id }.mapIndexed { i, t -> PlaylistTrackRef(id, t.id, i) })
             // It was downloaded on another phone → download it here too
-            if (d.getBoolean("downloaded") == true) DownloadWorker.enqueue(context, id)
+            if (d.fields["downloaded"] == true) DownloadWorker.enqueue(context, id)
         }
     }
 
-    private suspend fun pushPlaylists(doc: DocumentReference) {
-        val col = doc.collection("playlists")
+    private suspend fun pushPlaylists(userPath: String) {
         val local = localPlaylistMaps()
         for ((id, data) in local) {
             val h = data.hashCode()
             if (known[id] == h) continue
-            col.document(id).set(data)
+            store.set("$userPath/playlists/$id", data)
             known[id] = h
         }
         // Deleted on this phone → delete in the cloud
         for (id in known.keys.toList()) {
             if (id !in local) {
-                col.document(id).delete()
+                store.delete("$userPath/playlists/$id")
                 known.remove(id)
             }
         }

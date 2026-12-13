@@ -92,7 +92,7 @@ dependencies {
     // Firebase: sign-in + cloud sync (Firestore)
     implementation(platform("com.google.firebase:firebase-bom:33.5.1"))
     implementation("com.google.firebase:firebase-auth")
-    implementation("com.google.firebase:firebase-firestore")
+    // Firestore is used through its REST API (the Firestore SDK clashes with NewPipeExtractor's protobuf)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
 
     // Google sign-in

@@ -93,7 +93,7 @@ class AppContainer(val context: Context) {
     val player: PlayerConnection by lazy { PlayerConnection(context, this) }
 
     /** Cloud sync of playlists and settings through the Firebase account. */
-    val cloudSync = CloudSync(appScope, db.libraryDao(), library, settings, context).also { it.start() }
+    val cloudSync = CloudSync(appScope, db.libraryDao(), library, settings, context, baseHttp).also { it.start() }
 }
 
 val Context.container: AppContainer
