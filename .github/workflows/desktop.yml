@@ -33,7 +33,7 @@ jobs:
         run: |
           curl -L --fail -o vlc.zip https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.zip
           7z x -y -ovlc-tmp vlc.zip > /dev/null
-          src=$(find vlc-tmp -maxdepth 1 -type d -name 'vlc-*' | head -n1)
+          src=$(dirname "$(find vlc-tmp -name libvlc.dll | head -n1)")
           dst=resources/windows/vlc
           mkdir -p "$dst"
           cp "$src/libvlc.dll" "$src/libvlccore.dll" "$dst/"
