@@ -1,31 +1,75 @@
-name: Build DeBox APK
+name: DeBox for Windows
 
 on:
-  push:
-    paths-ignore:
-      - 'DeBox-PC/**'
   workflow_dispatch:
+  push:
+    paths:
+      - 'DeBox-PC/**'
+      - '.github/workflows/desktop.yml'
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
+
+      - name: Find the DeBox-PC folder
+        id: dir
+        run: |
+          d=$(dirname "$(find . -path ./node_modules -prune -o -name settings.gradle.kts -print | xargs grep -l 'DeBox-PC' | head -n1)")
+          echo "Project: $d"
+          echo "path=$d" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
 
-      - name: Build APK
+      - name: Bundle VLC (audio engine)
+        working-directory: ${{ steps.dir.outputs.path }}
         run: |
-          GW=$(find . -name gradlew -not -path './.git/*' -not -path '*DeBox-PC*' | head -1)
-          if [ -z "$GW" ]; then echo "gradlew NOT FOUND - upload the project files to the repository"; ls -la; exit 1; fi
-          cd "$(dirname "$GW")"
+          curl -L --fail -o vlc.zip https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.zip
+          unzip -q vlc.zip -d vlc-tmp
+          src=$(find vlc-tmp -maxdepth 1 -type d -name 'vlc-*' | head -n1)
+          dst=resources/windows/vlc
+          mkdir -p "$dst"
+          cp "$src/libvlc.dll" "$src/libvlccore.dll" "$dst/"
+          cp -r "$src/plugins" "$dst/"
+          # audio-only player: drop GUI, video output and Lua plugins to save space
+          rm -rf "$dst/plugins/gui" "$dst/plugins/video_output" "$dst/plugins/video_filter" \
+                 "$dst/plugins/video_splitter" "$dst/plugins/visualization" "$dst/plugins/lua" \
+                 "$dst/plugins/d3d9" "$dst/plugins/d3d11" "$dst/plugins/video_chroma"
+          rm -rf vlc.zip vlc-tmp
+          du -sh "$dst"
+
+      - name: Build app
+        working-directory: ${{ steps.dir.outputs.path }}
+        run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --stacktrace
+          ./gradlew createDistributable --no-daemon --stacktrace
+
+      - name: Zip portable version
+        working-directory: ${{ steps.dir.outputs.path }}
+        run: |
+          cd build/compose/binaries/main/app
+          7z a -tzip ../../../../../DeBox-Windows-portable.zip DeBox
+
+      - name: Build installer (MSI)
+        continue-on-error: true
+        working-directory: ${{ steps.dir.outputs.path }}
+        run: ./gradlew packageMsi --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:
-          name: DeBox-apk
-          path: '**/app/build/outputs/apk/release/*.apk'
+          name: DeBox-Windows-portable
+          path: ${{ steps.dir.outputs.path }}/DeBox-Windows-portable.zip
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DeBox-Windows-installer
+          path: ${{ steps.dir.outputs.path }}/build/compose/binaries/main/msi/*.msi
+          if-no-files-found: ignore
