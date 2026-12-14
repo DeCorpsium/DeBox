@@ -2,6 +2,8 @@ name: Build DeBox APK
 
 on:
   push:
+    paths-ignore:
+      - 'DeBox-PC/**'
   workflow_dispatch:
 
 jobs:
@@ -17,8 +19,8 @@ jobs:
 
       - name: Build APK
         run: |
-          GW=$(find . -name gradlew -not -path './.git/*' | head -1)
-          if [ -z "$GW" ]; then echo "НЕ ЗНАЙДЕНО gradlew — завантажте файли проєкту в репозиторій"; ls -la; exit 1; fi
+          GW=$(find . -name gradlew -not -path './.git/*' -not -path '*DeBox-PC*' | head -1)
+          if [ -z "$GW" ]; then echo "gradlew NOT FOUND - upload the project files to the repository"; ls -la; exit 1; fi
           cd "$(dirname "$GW")"
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
