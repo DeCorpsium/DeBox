@@ -34,6 +34,10 @@ import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +69,7 @@ import com.debox.app.data.Library
 import com.debox.app.data.Playlist
 import com.debox.app.data.Source
 import com.debox.app.data.Track
+import com.debox.app.data.UserMusic
 import com.debox.app.data.downloadable
 import com.debox.app.data.formatDuration
 import com.debox.app.data.friendly
@@ -119,7 +124,12 @@ fun HomeScreen() {
     val scope = rememberCoroutineScope()
     val name = account?.name?.substringBefore(' ').orEmpty()
 
+    val forYou by c.forYou.state.collectAsState()
+    val forYouLoading by c.forYou.loading.collectAsState()
+
     LaunchedEffect(source, online) { if (online) m.ensureLoaded(source) }
+    // Rebuild "For you" when it's old or you listened to enough new songs
+    LaunchedEffect(online) { if (online) c.forYou.refresh() }
 
     LazyColumn(
         Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xFF15103A), 0.4f to Night)),
@@ -135,7 +145,13 @@ fun HomeScreen() {
         }
         if (!online) item { OfflineBanner(Modifier.padding(horizontal = 16.dp)) }
 
-        val offline = downloads.filter { it.total > 0 }
+        forYouTop(
+            forYou, forYouLoading, online, pstate.current?.id,
+            onPlay = { list, i -> c.player.playQueue(list, i) },
+            onRefresh = { c.forYou.refresh(force = true) },
+        )
+
+        val offline = downloads.filter { it.total > 0 && (!UserMusic.isOwn(it.playlist.id) || it.downloaded > 0) }
         if (offline.isNotEmpty()) {
             item { SectionHeader("Your offline", Modifier.padding(start = 12.dp)) }
             item {
@@ -145,7 +161,7 @@ fun HomeScreen() {
                             p.playlist.toPlaylist(p.total),
                             onClick = { nav.go(Screen.PlaylistPage(p.playlist.id)) },
                             width = 160.dp,
-                            subtitle = if (p.isComplete) "${p.total} tracks · offline" else "${p.downloaded}/${p.total} downloaded",
+                            subtitle = playlistSubtitle(p),
                         )
                     }
                 }
@@ -153,6 +169,7 @@ fun HomeScreen() {
         }
 
         if (!online) return@LazyColumn
+        forYouArtists(forYou, onPlay = { list, i -> c.player.playQueue(list, i) })
 
         if (source == Source.AUDIUS) {
             item {
@@ -358,6 +375,18 @@ fun LibraryScreen() {
     var tab by remember { mutableStateOf(0) }
     var pcTracks by remember { mutableStateOf<List<Track>?>(null) }
     var importing by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(false) }
+
+    if (creating) {
+        PlaylistNameDialog(
+            title = "New playlist", confirm = "Create",
+            onDismiss = { creating = false },
+            onConfirm = { name ->
+                creating = false
+                scope.launch { nav.go(Screen.PlaylistPage(c.userMusic.createPlaylist(name))) }
+            },
+        )
+    }
 
     LaunchedEffect(tab) {
         if (tab == 2 && pcTracks == null) pcTracks = runCatching { c.library.pcTracks() }.getOrDefault(emptyList())
@@ -399,18 +428,26 @@ fun LibraryScreen() {
         }
         when (tab) {
             0 -> {
-                val visible = playlists.filter { it.total > 0 }
-                if (visible.isEmpty()) item { CenterMessage("Offline playlists will appear here. Open any playlist and click the cloud button.") }
-                items(visible, key = { it.playlist.id }) { p ->
-                    PlaylistRow(
-                        p.playlist.toPlaylist(p.total),
-                        when {
-                            p.playlist.id == Library.IMPORTED_ID -> "${p.total} files"
-                            p.isComplete -> "${p.total} tracks · offline"
-                            else -> "Downloading: ${p.downloaded} of ${p.total}"
-                        },
-                        onClick = { nav.go(Screen.PlaylistPage(p.playlist.id)) },
-                    )
+                val likedCount = playlists.firstOrNull { it.playlist.id == UserMusic.LIKED_ID }?.total ?: 0
+                val own = playlists.filter { it.playlist.id.startsWith(UserMusic.USER_PREFIX) }
+                val saved = playlists.filter { it.total > 0 && !UserMusic.isOwn(it.playlist.id) }
+                item {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        LikedSongsCard(likedCount, Modifier.weight(1f)) { nav.go(Screen.PlaylistPage(UserMusic.LIKED_ID)) }
+                        ActionCard(Icons.Filled.Add, "New playlist", "Then add songs with ⋯ → “Add to playlist…”", Modifier.weight(1f)) { creating = true }
+                    }
+                }
+                item { SectionHeader("Your playlists") }
+                if (own.isEmpty()) item {
+                    Text("No playlists yet — click “New playlist”.", color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp))
+                }
+                items(own, key = { it.playlist.id }) { p ->
+                    PlaylistRow(p.playlist.toPlaylist(p.total), playlistSubtitle(p), onClick = { nav.go(Screen.PlaylistPage(p.playlist.id)) })
+                }
+                item { SectionHeader("Saved & offline") }
+                if (saved.isEmpty()) item { CenterMessage("Offline playlists will appear here. Open any playlist and click the cloud button.") }
+                items(saved, key = { it.playlist.id }) { p ->
+                    PlaylistRow(p.playlist.toPlaylist(p.total), playlistSubtitle(p), onClick = { nav.go(Screen.PlaylistPage(p.playlist.id)) })
                 }
             }
             1 -> {
@@ -488,11 +525,16 @@ fun PlaylistScreen(id: String) {
     val actions = rememberTrackActions()
     val scope = rememberCoroutineScope()
     val source = sourceOfId(id)
-    val isLocalOnly = id.startsWith("__") || id.startsWith("import:")
+    val isOwn = UserMusic.isOwn(id)
+    val isLiked = id == UserMusic.LIKED_ID
+    val isLocalOnly = id.startsWith("__") || id.startsWith("import:") || isOwn
     var remote by remember(id) { mutableStateOf<Pair<Playlist, List<Track>>?>(null) }
     var loading by remember(id) { mutableStateOf(false) }
     var error by remember(id) { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var deletingOwn by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
 
     val saved = libraryData.playlists.firstOrNull { it.id == id }
     LaunchedEffect(id) {
@@ -514,12 +556,14 @@ fun PlaylistScreen(id: String) {
     val playlist: Playlist? = remote?.first ?: saved?.toPlaylist(localTracks.size)
     val tracks: List<Track> = remote?.second ?: localTracks
     val dl = progress.firstOrNull { it.playlist.id == id }
-    val canDownload = id.startsWith("import:") || (source.downloadable && !id.startsWith("__"))
+    val canDownload = id.startsWith("import:") || isOwn || (source.downloadable && !id.startsWith("__"))
+    // Your own playlists always exist in the library: they count as "downloaded" only once a file is on this PC
+    val dlShown = if (isOwn) dl?.takeIf { it.downloaded > 0 } else dl
 
     Box(Modifier.fillMaxSize()) {
         when {
-            playlist == null && (loading || (saved == null && error == null)) -> Loader()
-            playlist == null -> CenterMessage(error ?: "Playlist not found")
+            playlist == null && !isLocalOnly && (loading || (saved == null && error == null)) -> Loader()
+            playlist == null -> CenterMessage(if (isLiked) "No liked songs yet. Click ♡ on any song." else error ?: "Playlist not found")
             else -> LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                 item {
                     Row(
@@ -542,6 +586,7 @@ fun PlaylistScreen(id: String) {
                                 NeonButton("Listen", onClick = { c.player.playQueue(tracks, 0) }, leading = { Icon(Icons.Filled.PlayArrow, null, tint = OnAqua) })
                                 RoundAction(Icons.Filled.Shuffle, "Shuffle") { c.player.playQueue(tracks, 0, shuffle = true) }
                                 if (canDownload) {
+                                    val dl = dlShown
                                     when {
                                         dl != null && dl.isComplete -> RoundAction(Icons.Filled.CloudDone, "Remove from this PC", Aqua) { confirmDelete = true }
                                         dl != null -> Box(Modifier.size(50.dp), contentAlignment = Alignment.Center) {
@@ -560,10 +605,19 @@ fun PlaylistScreen(id: String) {
                                         }
                                     }
                                 }
-                                if (dl != null && canDownload && !dl.isComplete) {
+                                if (dlShown != null && canDownload && !dlShown.isComplete) {
                                     TextButton(onClick = { confirmDelete = true }) { Text("Remove", color = Muted) }
                                 }
-                                if (source == Source.SOUNDCLOUD || source == Source.YOUTUBE || source == Source.BANDCAMP) {
+                                if (isOwn && !isLiked) {
+                                    Box {
+                                        RoundAction(Icons.Filled.MoreVert, "More") { menu = true }
+                                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                            DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; renaming = true })
+                                            DropdownMenuItem(text = { Text("Delete playlist", color = Danger) }, onClick = { menu = false; deletingOwn = true })
+                                        }
+                                    }
+                                }
+                                if (!isOwn && (source == Source.SOUNDCLOUD || source == Source.YOUTUBE || source == Source.BANDCAMP)) {
                                     playlist.permalink?.let { link -> RoundAction(Icons.AutoMirrored.Filled.OpenInNew, "Open in ${source.title}") { openLink(link) } }
                                 }
                             }
@@ -575,7 +629,11 @@ fun PlaylistScreen(id: String) {
                     TrackRow(
                         t, t.id in downloadedIds, pstate.current?.id == t.id,
                         onClick = { c.player.playQueue(tracks, i) },
-                        actions = actions(t, t.id in downloadedIds),
+                        actions = if (isOwn && !isLiked) {
+                            actions(t, t.id in downloadedIds) + TrackAction("Remove from this playlist") {
+                                scope.launch { c.userMusic.removeFromPlaylist(id, t.id); c.messages.tryEmit("Removed from this playlist") }
+                            }
+                        } else actions(t, t.id in downloadedIds),
                         isPlaying = pstate.isPlaying,
                         modifier = Modifier.padding(horizontal = 20.dp),
                     )
@@ -588,7 +646,42 @@ fun PlaylistScreen(id: String) {
         ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
     }
 
-    if (confirmDelete) {
+    if (renaming) {
+        PlaylistNameDialog(
+            title = "Rename playlist", confirm = "Save", initial = playlist?.name.orEmpty(),
+            onDismiss = { renaming = false },
+            onConfirm = { name -> renaming = false; scope.launch { c.userMusic.rename(id, name) } },
+        )
+    }
+    if (deletingOwn) {
+        DeleteOwnPlaylistDialog(
+            name = playlist?.name.orEmpty(),
+            onDismiss = { deletingOwn = false },
+            onConfirm = {
+                deletingOwn = false
+                scope.launch { c.library.deletePlaylist(id); c.messages.tryEmit("Playlist deleted"); nav.back() }
+            },
+        )
+    }
+
+    if (confirmDelete && isOwn) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            containerColor = CardHigh,
+            title = { Text("Remove downloads?") },
+            text = { Text("The songs' files will be deleted from this PC. The playlist stays and plays online.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    scope.launch {
+                        tracks.filter { it.id in downloadedIds }.forEach { c.library.removeDownload(it.id) }
+                        c.messages.tryEmit("Downloads removed. The playlist stays.")
+                    }
+                }) { Text("Remove", color = Aqua) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel", color = Muted) } },
+        )
+    } else if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             containerColor = CardHigh,

@@ -12,6 +12,9 @@ import com.debox.app.data.ConnectivityObserver
 import com.debox.app.data.LibraryRepository
 import com.debox.app.data.SettingsRepository
 import com.debox.app.data.SoundCloudApi
+import com.debox.app.data.UserMusic
+import com.debox.app.data.Recommender
+import com.debox.app.data.ForYouFeed
 import com.debox.app.data.db.AppDatabase
 import com.debox.app.player.PlayerConnection
 import kotlinx.coroutines.CoroutineScope
@@ -85,6 +88,23 @@ class AppContainer(val context: Context) {
     val spotify = SpotifyImporter(baseHttp)
     val auth = AuthRepository(context, db.userDao(), settings)
     val library = LibraryRepository(context, db.libraryDao())
+
+    /** Liked songs, your playlists, listening history. */
+    val userMusic = UserMusic(context, db.libraryDao(), appScope)
+    val recommender = Recommender(catalog, newPipe)
+    val forYou = ForYouFeed(
+        scope = appScope,
+        recommender = recommender,
+        userMusic = userMusic,
+        ownTracks = {
+            val dao = db.libraryDao()
+            val liked = dao.getPlaylistTracks(UserMusic.LIKED_ID).map { it.toTrack() }
+            val own = dao.allPlaylists().filter { it.id.startsWith(UserMusic.USER_PREFIX) }
+                .flatMap { p -> dao.getPlaylistTracks(p.id).map { it.toTrack() } }
+            liked to own
+        },
+        fallbackSource = { settings.source.value },
+    )
     val connectivity = ConnectivityObserver(context, appScope)
 
     /** Short messages for the Snackbar. */

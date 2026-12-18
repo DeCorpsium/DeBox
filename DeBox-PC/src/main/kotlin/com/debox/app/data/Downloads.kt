@@ -40,7 +40,7 @@ class Downloads(
             val d = library.snapshot.value
             d.playlists.filter { p ->
                 val ts = p.trackIds.mapNotNull { d.tracks[it] }
-                p.id != Library.IMPORTED_ID &&
+                p.id != Library.IMPORTED_ID && !UserMusic.isOwn(p.id) &&
                     (p.id == Library.SINGLES_ID || ts.any { it.filePath != null }) &&
                     ts.any { it.filePath == null && sourceOfId(it.id).downloadable }
             }.forEach { enqueue(it.id) }

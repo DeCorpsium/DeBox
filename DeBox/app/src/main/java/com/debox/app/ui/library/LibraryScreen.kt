@@ -1,5 +1,17 @@
 package com.debox.app.ui.library
 
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import com.debox.app.container
+import com.debox.app.data.UserMusic
+import com.debox.app.ui.components.LikedSongsCard
+import com.debox.app.ui.components.PlaylistNameDialog
+import com.debox.app.ui.components.SectionHeader
+import com.debox.app.ui.components.playlistSubtitle
+import kotlinx.coroutines.launch
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -78,7 +90,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 
 class LibraryViewModel(private val c: AppContainer) : ViewModel() {
     val playlists = c.library.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -129,8 +140,25 @@ fun LibraryScreen(
     val playerState by player.state.collectAsStateWithLifecycle()
     val actions = rememberTrackActions()
     val context = LocalContext.current
+    val c = context.container
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var permissionDenied by rememberSaveable { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    if (creating) {
+        PlaylistNameDialog(
+            title = "New playlist", confirm = "Create",
+            onDismiss = { creating = false },
+            onConfirm = { name ->
+                creating = false
+                scope.launch {
+                    val id = c.userMusic.createPlaylist(name)
+                    onOpenPlaylist(id)
+                }
+            },
+        )
+    }
 
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         vm.import(uris)
@@ -235,19 +263,47 @@ fun LibraryScreen(
 
         when (tab) {
             0 -> {
-                val visible = playlists.filter { it.total > 0 }
-                if (visible.isEmpty()) item {
-                    CenterMessage("Offline playlists will appear here. Open any playlist and tap the cloud-with-arrow button.")
+                val likedCount = playlists.firstOrNull { it.playlist.id == UserMusic.LIKED_ID }?.total ?: 0
+                val own = playlists.filter { it.playlist.id.startsWith(UserMusic.USER_PREFIX) }
+                val saved = playlists.filter { it.total > 0 && !UserMusic.isOwn(it.playlist.id) }
+                item {
+                    LikedSongsCard(
+                        likedCount,
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        onClick = { onOpenPlaylist(UserMusic.LIKED_ID) },
+                    )
                 }
-                items(visible, key = { it.playlist.id }) { p ->
-                    val subtitle = when {
-                        p.playlist.id == LibraryRepository.IMPORTED_ID -> "${p.total} files from your phone"
-                        p.isComplete -> "${p.total} tracks · offline"
-                        else -> "Downloading: ${p.downloaded} of ${p.total}"
-                    }
+                item {
+                    SectionHeader("Your playlists", trailing = {
+                        TextButton(onClick = { creating = true }) {
+                            Icon(Icons.Filled.Add, null, tint = Aqua, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("New", color = Aqua)
+                        }
+                    })
+                }
+                if (own.isEmpty()) item {
+                    Text(
+                        "Create a playlist with “New”, or add any song with ⋯ → “Add to playlist…”.",
+                        color = Muted, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                    )
+                }
+                items(own, key = { it.playlist.id }) { p ->
                     PlaylistRow(
                         playlist = p.playlist.toPlaylist(p.total),
-                        subtitle = subtitle,
+                        subtitle = playlistSubtitle(p),
+                        onClick = { onOpenPlaylist(p.playlist.id) },
+                    )
+                }
+                item { SectionHeader("Saved & offline") }
+                if (saved.isEmpty()) item {
+                    CenterMessage("Offline playlists will appear here. Open any playlist and tap the cloud-with-arrow button.")
+                }
+                items(saved, key = { it.playlist.id }) { p ->
+                    PlaylistRow(
+                        playlist = p.playlist.toPlaylist(p.total),
+                        subtitle = playlistSubtitle(p),
                         onClick = { onOpenPlaylist(p.playlist.id) },
                     )
                 }

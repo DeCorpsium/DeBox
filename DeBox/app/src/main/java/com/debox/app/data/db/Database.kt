@@ -158,6 +158,22 @@ interface LibraryDao {
     @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_tracks WHERE playlistId = :id")
     suspend fun maxPosition(id: String): Int
 
+    @Query("SELECT trackId FROM playlist_tracks WHERE playlistId = :id")
+    fun observePlaylistTrackIds(id: String): Flow<List<String>>
+
+    @Query("SELECT COUNT(*) FROM playlist_tracks WHERE playlistId = :playlistId AND trackId = :trackId")
+    suspend fun refCount(playlistId: String, trackId: String): Int
+
+    @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND trackId = :trackId")
+    suspend fun deleteRef(playlistId: String, trackId: String)
+
+    @Query("SELECT * FROM tracks WHERE id = :id")
+    suspend fun getTrack(id: String): TrackEntity?
+
+    /** Removes a track from every playlist except your own (Liked songs and playlists you made). */
+    @Query("DELETE FROM playlist_tracks WHERE trackId = :trackId AND playlistId != '__liked__' AND playlistId NOT LIKE 'user:%'")
+    suspend fun deleteRefsExceptUser(trackId: String)
+
     @Query("DELETE FROM playlist_tracks WHERE playlistId = :id")
     suspend fun deleteRefs(id: String)
 

@@ -280,6 +280,7 @@ class Player(private val c: AppContainer) {
             try {
                 val (mrl, options) = resolve(t)
                 p.media().play(mrl, *options)
+                c.userMusic.recordPlay(t)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

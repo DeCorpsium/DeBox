@@ -1,5 +1,23 @@
 package com.debox.app.ui.home
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.LaunchedEffect
+import com.debox.app.data.Recommender
+import com.debox.app.data.UserMusic
+import com.debox.app.ui.components.playlistSubtitle
+import com.debox.app.ui.theme.Card
+import com.debox.app.ui.theme.Haze
+import com.debox.app.ui.theme.Muted
+import com.debox.app.ui.theme.Stroke
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,8 +25,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -59,11 +75,8 @@ import com.debox.app.ui.components.TrackRow
 import com.debox.app.ui.components.TrackTile
 import com.debox.app.ui.components.rememberTrackActions
 import com.debox.app.ui.theme.Aqua
-import com.debox.app.ui.theme.Card
-import com.debox.app.ui.theme.Muted
 import com.debox.app.ui.theme.Night
 import com.debox.app.ui.theme.SoundCloudOrange
-import com.debox.app.ui.theme.Stroke
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -145,14 +158,23 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     val downloads = c.library.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val downloadedIds = c.library.downloadedIds.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
+    /** Recommendations from your listening history and likes. */
+    val forYou = c.forYou.state
+    val forYouLoading = c.forYou.loading
+    fun refreshForYou(force: Boolean = false) {
+        if (online.value) c.forYou.refresh(force)
+    }
+
     private var job: Job? = null
     private var scJob: Job? = null
 
     init {
+        refreshForYou()
         load(null)
         if (source.value != Source.AUDIUS) loadMoods(source.value)
         viewModelScope.launch {
             online.drop(1).filter { it }.collect {
+                refreshForYou()
                 if (_state.value.trending.isEmpty()) load(_state.value.genre)
                 if (source.value != Source.AUDIUS && _sc.value.sections.isEmpty()) loadMoods(source.value)
             }
@@ -235,6 +257,11 @@ fun HomeScreen(
     val playerState by player.state.collectAsStateWithLifecycle()
     val actions = rememberTrackActions()
     val name = user?.displayName?.substringBefore(' ').orEmpty()
+    val forYou by vm.forYou.collectAsStateWithLifecycle()
+    val forYouLoading by vm.forYouLoading.collectAsStateWithLifecycle()
+
+    // Coming back to the home screen: rebuild if there's enough new listening
+    LaunchedEffect(Unit) { vm.refreshForYou() }
 
     LazyColumn(
         modifier = Modifier
@@ -260,8 +287,18 @@ fun HomeScreen(
 
         if (!online) item { OfflineBanner() }
 
+        // ---------- For you ----------
+        forYouTop(
+            forYou = forYou,
+            loading = forYouLoading,
+            online = online,
+            currentId = playerState.current?.id,
+            onPlay = { list, i -> player.playQueue(list, i) },
+            onRefresh = { vm.refreshForYou(force = true) },
+        )
+
         // Offline picks
-        val visibleDownloads = downloads.filter { it.total > 0 }
+        val visibleDownloads = downloads.filter { it.total > 0 && (!UserMusic.isOwn(it.playlist.id) || it.downloaded > 0) }
         if (visibleDownloads.isNotEmpty()) {
             item { SectionHeader("Your offline") }
             item {
@@ -272,7 +309,7 @@ fun HomeScreen(
                     items(visibleDownloads, key = { it.playlist.id }) { p ->
                         PlaylistTile(
                             playlist = p.playlist.toPlaylist(p.total),
-                            subtitle = if (p.isComplete) "${p.total} tracks · offline" else "${p.downloaded}/${p.total} downloaded",
+                            subtitle = playlistSubtitle(p),
                             onClick = { onOpenPlaylist(p.playlist.id) },
                             width = 130.dp,
                         )
@@ -280,6 +317,8 @@ fun HomeScreen(
                 }
             }
         }
+
+        if (online) forYouArtists(forYou, onPlay = { list, i -> player.playQueue(list, i) })
 
         if (!online) {
             if (visibleDownloads.isEmpty()) item {
@@ -449,6 +488,165 @@ private fun HeroCard(track: Track, onPlay: () -> Unit) {
                 Text(track.artist, style = MaterialTheme.typography.bodyLarge, color = Muted, maxLines = 1)
             }
             PlayBubble(size = 54.dp)
+        }
+    }
+}
+
+// ---------- "For you" sections ----------
+
+private fun androidx.compose.foundation.lazy.LazyListScope.forYouTop(
+    forYou: Recommender.ForYou,
+    loading: Boolean,
+    online: Boolean,
+    currentId: String?,
+    onPlay: (List<Track>, Int) -> Unit,
+    onRefresh: () -> Unit,
+) {
+    if (online && forYou.mix.isNotEmpty()) {
+        item(key = "fy_mix") {
+            MixCard(forYou.mix, loading, onPlay = { onPlay(forYou.mix, 0) }, onRefresh = onRefresh)
+        }
+        item(key = "fy_mix_row") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.padding(top = 12.dp),
+            ) {
+                itemsIndexed(forYou.mix, key = { i, t -> "mix$i:${t.id}" }) { i, t ->
+                    PlayingTile(t, t.id == currentId) { onPlay(forYou.mix, i) }
+                }
+            }
+        }
+    } else if (online && loading) {
+        item(key = "fy_loading") {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(Modifier.size(20.dp), color = Aqua, strokeWidth = 2.dp)
+                Spacer(Modifier.width(12.dp))
+                Text("Building your mix…", color = Muted, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    } else if (forYou.notEnoughData) {
+        item(key = "fy_hint") {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Card)
+                    .border(1.dp, Stroke, RoundedCornerShape(22.dp))
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.AutoAwesome, null, tint = Aqua)
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    "Listen to a few songs and tap ♡ on the ones you love — DeBox will make a mix just for you.",
+                    style = MaterialTheme.typography.bodyMedium, color = Muted,
+                )
+            }
+        }
+    }
+    if (forYou.recent.isNotEmpty()) {
+        item(key = "fy_recent_h") { SectionHeader("Jump back in") }
+        item(key = "fy_recent") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                itemsIndexed(forYou.recent, key = { i, t -> "rec$i:${t.id}" }) { i, t ->
+                    PlayingTile(t, t.id == currentId) { onPlay(forYou.recent, i) }
+                }
+            }
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.forYouArtists(
+    forYou: Recommender.ForYou,
+    onPlay: (List<Track>, Int) -> Unit,
+) {
+    forYou.artists.take(3).forEach { row ->
+        item(key = "fy_a_h_${row.artist}") { SectionHeader("Because you like ${row.artist}") }
+        item(key = "fy_a_${row.artist}") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                itemsIndexed(row.tracks, key = { i, t -> "a$i:${t.id}" }) { i, t ->
+                    TrackTile(t, onClick = { onPlay(row.tracks, i) })
+                }
+            }
+        }
+    }
+    if (forYou.discover.isNotEmpty()) {
+        item(key = "fy_d_h") { SectionHeader("Discover something new") }
+        item(key = "fy_d") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                itemsIndexed(forYou.discover, key = { i, t -> "d$i:${t.id}" }) { i, t ->
+                    TrackTile(t, onClick = { onPlay(forYou.discover, i) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayingTile(t: Track, playing: Boolean, onClick: () -> Unit) {
+    Box {
+        TrackTile(t, onClick = onClick)
+        if (playing) {
+            Box(
+                Modifier.padding(8.dp).clip(RoundedCornerShape(8.dp)).background(Aqua)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) { Text("PLAYING", style = MaterialTheme.typography.labelSmall, color = Night) }
+        }
+    }
+}
+
+/** "Made for you" card: collage of 4 covers + play button. */
+@Composable
+private fun MixCard(mix: List<Track>, refreshing: Boolean, onPlay: () -> Unit, onRefresh: () -> Unit) {
+    Row(
+        Modifier
+            .padding(start = 16.dp, end = 16.dp, top = 18.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(Brush.linearGradient(listOf(Haze.copy(alpha = 0.55f), Aqua.copy(alpha = 0.25f), Card)))
+            .border(1.dp, Aqua.copy(alpha = 0.35f), RoundedCornerShape(28.dp))
+            .clickable(onClick = onPlay)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val covers = mix.mapNotNull { it.artworkUrl }.distinct().take(4)
+        Column(Modifier.size(104.dp).clip(RoundedCornerShape(18.dp))) {
+            for (r in 0 until 2) Row(Modifier.weight(1f)) {
+                for (col in 0 until 2) {
+                    Artwork(covers.getOrNull(r * 2 + col) ?: covers.firstOrNull(), Modifier.weight(1f).fillMaxSize(), RoundedCornerShape(0.dp))
+                }
+            }
+        }
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text("MADE FOR YOU", style = MaterialTheme.typography.labelSmall, color = Aqua)
+            Text("Your daily mix", style = MaterialTheme.typography.headlineSmall)
+            val artists = mix.map { it.artist }.distinct().take(3).joinToString(", ")
+            Text(
+                "$artists and more · ${mix.size} songs",
+                style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            PlayBubble(size = 50.dp)
+            IconButton(onClick = onRefresh, enabled = !refreshing) {
+                if (refreshing) CircularProgressIndicator(Modifier.size(18.dp), color = Aqua, strokeWidth = 2.dp)
+                else Icon(Icons.Filled.Refresh, "New mix", tint = Muted)
+            }
         }
     }
 }

@@ -173,6 +173,7 @@ class CloudSync(
                 "art" to p.artworkUrl,
                 "addedAt" to p.addedAt,
                 "downloaded" to tracks.any { it.filePath != null },
+                "offline" to tracks.all { it.filePath != null },
                 "tracks" to tracks.map { it.toMap() },
             )
         }
@@ -181,11 +182,16 @@ class CloudSync(
 
     private suspend fun pullPlaylists(userPath: String) {
         val docs = store.list("$userPath/playlists")
-        val localIds = dao.allPlaylists().map { it.id }.toSet()
+        val localById = dao.allPlaylists().associateBy { it.id }
         for (d in docs) {
             known[d.id] = 0 // exists in the cloud
             val id = d.fields["id"] as? String ?: continue
-            if (id in localIds || !syncable(id)) continue
+            if (!syncable(id)) continue
+            val local = localById[id]
+            val remoteChanged = (d.fields["addedAt"] as? Number)?.toLong() ?: 0L
+            // Saved playlists from services: only add the ones this phone doesn't have.
+            // Your own (Liked songs, playlists you made): take the newer version.
+            if (local != null && !(UserMusic.isOwn(id) && remoteChanged > local.addedAt)) continue
             val now = System.currentTimeMillis()
             val tracks = (d.fields["tracks"] as? List<*>).orEmpty().mapNotNull { raw ->
                 val m = raw as? Map<*, *> ?: return@mapNotNull null
@@ -199,22 +205,27 @@ class CloudSync(
                     filePath = null, artPath = null, sizeBytes = 0, addedAt = now,
                 )
             }
-            if (tracks.isEmpty()) continue
+            if (tracks.isEmpty() && local == null) continue
+            // Files from this phone (not synced) stay in your own playlists
+            val keepLocal = if (local != null) {
+                dao.getPlaylistTracks(id).filter { !sourceOfId(it.id).downloadable }
+            } else emptyList()
             dao.upsertPlaylist(
                 PlaylistEntity(
                     id = id,
                     name = d.fields["name"] as? String ?: "Playlist",
                     owner = d.fields["owner"] as? String ?: "",
                     artworkUrl = d.fields["art"] as? String,
-                    artPath = null,
+                    artPath = local?.artPath,
                     addedAt = (d.fields["addedAt"] as? Number)?.toLong() ?: now,
                 )
             )
             dao.insertTracksIgnore(tracks)
             dao.deleteRefs(id)
-            dao.insertRefs(tracks.distinctBy { it.id }.mapIndexed { i, t -> PlaylistTrackRef(id, t.id, i) })
-            // It was downloaded on another phone → download it here too
-            if (d.fields["downloaded"] == true) DownloadWorker.enqueue(context, id)
+            dao.insertRefs((tracks + keepLocal).distinctBy { it.id }.mapIndexed { i, t -> PlaylistTrackRef(id, t.id, i) })
+            // It was downloaded on another device → download it here too
+            val offlineThere = if (UserMusic.isOwn(id)) d.fields["offline"] == true else d.fields["downloaded"] == true
+            if (offlineThere) DownloadWorker.enqueue(context, id)
         }
     }
 

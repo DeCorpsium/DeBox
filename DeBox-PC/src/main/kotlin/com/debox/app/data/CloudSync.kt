@@ -143,6 +143,7 @@ class CloudSync(
                 "art" to p.artworkUrl,
                 "addedAt" to p.addedAt,
                 "downloaded" to tracks.any { it.filePath != null },
+                "offline" to tracks.all { it.filePath != null },
                 "tracks" to tracks.map {
                     mapOf("id" to it.id, "title" to it.title, "artist" to it.artist, "art" to it.artworkUrl, "dur" to it.durationSec)
                 },
@@ -153,11 +154,15 @@ class CloudSync(
 
     private suspend fun pullPlaylists(userPath: String) {
         val docs = store.list("$userPath/playlists")
-        val localIds = library.snapshot.value.playlists.map { it.id }.toSet()
+        val localById = library.snapshot.value.playlists.associateBy { it.id }
         for (doc in docs) {
             known[doc.id] = 0
             val id = doc.fields["id"] as? String ?: continue
-            if (id in localIds || !syncable(id)) continue
+            if (!syncable(id)) continue
+            val local = localById[id]
+            val remoteChanged = (doc.fields["addedAt"] as? Number)?.toLong() ?: 0L
+            // Service playlists: only add missing ones. Your own (Liked songs, your playlists): take the newer one.
+            if (local != null && !(UserMusic.isOwn(id) && remoteChanged > local.addedAt)) continue
             val tracks = (doc.fields["tracks"] as? List<*>).orEmpty().mapNotNull { raw ->
                 val m = raw as? Map<*, *> ?: return@mapNotNull null
                 val tid = m["id"] as? String ?: return@mapNotNull null
@@ -169,16 +174,19 @@ class CloudSync(
                     durationSec = (m["dur"] as? Number)?.toInt() ?: 0,
                 )
             }
-            if (tracks.isEmpty()) continue
+            if (tracks.isEmpty() && local == null) continue
+            // Files from this PC (not synced) stay in your own playlists
+            val keepLocal = if (local != null) library.playlistTracks(id).filter { !it.source.downloadable } else emptyList()
             library.putPlaylist(
                 id,
                 doc.fields["name"] as? String ?: "Playlist",
                 doc.fields["owner"] as? String ?: "",
                 doc.fields["art"] as? String,
-                tracks,
+                tracks + keepLocal,
                 (doc.fields["addedAt"] as? Number)?.toLong(),
             )
-            if (doc.fields["downloaded"] == true) downloads.enqueue(id)
+            val offlineThere = if (UserMusic.isOwn(id)) doc.fields["offline"] == true else doc.fields["downloaded"] == true
+            if (offlineThere) downloads.enqueue(id)
         }
     }
 

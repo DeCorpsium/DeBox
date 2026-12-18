@@ -137,6 +137,15 @@ class NewPipeSource(apiClient: OkHttpClient, private val media: OkHttpClient) {
         search(yt, query, YoutubeSearchQueryHandlerFactory.MUSIC_SONGS)
             .filterIsInstance<StreamInfoItem>().mapNotNull { it.toTrack(yt) }
 
+    /** Tracks YouTube suggests next to this one (related / "up next"). Used for recommendations. */
+    suspend fun related(id: String): List<Track> = withContext(Dispatchers.IO) {
+        if (!id.startsWith("youtube:video:")) return@withContext emptyList()
+        StreamInfo.getInfo(yt, pageUrl(id)).relatedItems
+            .filterIsInstance<StreamInfoItem>()
+            .mapNotNull { it.toTrack(yt) }
+            .filter { it.durationSec == 0 || it.durationSec in 60..900 }
+    }
+
     suspend fun youTubePlaylists(query: String): List<Playlist> = coroutineScope {
         val albums = async { runCatching { search(yt, query, YoutubeSearchQueryHandlerFactory.MUSIC_ALBUMS) }.getOrDefault(emptyList()) }
         val lists = async { runCatching { search(yt, query, YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS) }.getOrDefault(emptyList()) }

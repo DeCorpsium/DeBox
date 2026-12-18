@@ -1,5 +1,9 @@
 package com.debox.app.ui.player
 
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import com.debox.app.ui.components.LikeButton
+import com.debox.app.ui.components.LocalPlaylistPicker
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -262,14 +266,23 @@ fun FullPlayer(state: PlayerState, player: PlayerConnection, onCollapse: () -> U
             }
 
             Spacer(Modifier.height(18.dp))
-            Text(
-                track.title, style = MaterialTheme.typography.headlineMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-            )
-            Text(
-                track.artist, style = MaterialTheme.typography.titleMedium, color = Aqua,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            val picker = LocalPlaylistPicker.current
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { picker.open(track) }) {
+                    Icon(Icons.AutoMirrored.Filled.PlaylistAdd, "Add to playlist", tint = Muted)
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        track.title, style = MaterialTheme.typography.headlineMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        track.artist, style = MaterialTheme.typography.titleMedium, color = Aqua,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                LikeButton(track)
+            }
             Spacer(Modifier.height(14.dp))
 
             // Seek bar

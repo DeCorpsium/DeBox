@@ -45,7 +45,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "DeBox"
-            packageVersion = "2.3.0"
+            packageVersion = "2.4.0"
             description = "DeBox music player"
             vendor = "DeCorpsium"
             includeAllModules = true

@@ -1,5 +1,10 @@
 package com.debox.app.ui
 
+import com.debox.app.data.UserMusic
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.slideInHorizontally
@@ -121,6 +126,7 @@ private fun MainLayout(c: AppContainer) {
     val models = remember { Models(c) }
     val snackbar = remember { SnackbarHostState() }
     var queueOpen by remember { mutableStateOf(false) }
+    val picker = remember { PlaylistPicker() }
 
     LaunchedEffect(Unit) {
         c.messages.collect { msg ->
@@ -129,7 +135,8 @@ private fun MainLayout(c: AppContainer) {
         }
     }
 
-    CompositionLocalProvider(LocalNav provides nav, LocalModels provides models) {
+    CompositionLocalProvider(LocalNav provides nav, LocalModels provides models, LocalPlaylistPicker provides picker) {
+        PlaylistPickerHost(picker)
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.weight(1f).fillMaxWidth()) {
                 SideBar(nav)
@@ -166,6 +173,19 @@ private fun SideBar(nav: Nav) {
     val account by c.settings.account.collectAsState()
     val activeDownload by c.downloads.active.collectAsState()
     val online by c.isOnline.collectAsState()
+    var creating by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    if (creating) {
+        PlaylistNameDialog(
+            title = "New playlist", confirm = "Create",
+            onDismiss = { creating = false },
+            onConfirm = { name ->
+                creating = false
+                scope.launch { nav.go(Screen.PlaylistPage(c.userMusic.createPlaylist(name))) }
+            },
+        )
+    }
 
     Column(
         Modifier
@@ -180,18 +200,27 @@ private fun SideBar(nav: Nav) {
         NavItem("Search", Icons.Outlined.TravelExplore, nav.current == Screen.Search) { nav.root(Screen.Search) }
         NavItem("Library", Icons.Outlined.Explore, nav.current == Screen.Library) { nav.root(Screen.Library) }
         NavItem("Import a playlist", Icons.AutoMirrored.Outlined.PlaylistAdd, nav.current == Screen.Import) { nav.root(Screen.Import) }
+        NavItem("Liked songs", Icons.Outlined.FavoriteBorder, (nav.current as? Screen.PlaylistPage)?.id == UserMusic.LIKED_ID) {
+            nav.go(Screen.PlaylistPage(UserMusic.LIKED_ID))
+        }
 
         Spacer(Modifier.height(18.dp))
         HorizontalDivider(Modifier.padding(horizontal = 22.dp), color = Stroke)
-        Text(
-            "YOUR PLAYLISTS", style = MaterialTheme.typography.labelSmall, color = Muted,
-            modifier = Modifier.padding(start = 22.dp, top = 16.dp, bottom = 6.dp),
-        )
+        Row(
+            Modifier.fillMaxWidth().padding(start = 22.dp, end = 10.dp, top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("YOUR PLAYLISTS", style = MaterialTheme.typography.labelSmall, color = Muted, modifier = Modifier.weight(1f))
+            IconButton(onClick = { creating = true }, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Filled.Add, "New playlist", tint = Aqua, modifier = Modifier.size(20.dp))
+            }
+        }
         LazyColumn(Modifier.weight(1f)) {
-            val visible = playlists.filter { it.total > 0 }
+            val visible = playlists.filter { it.playlist.id.startsWith(UserMusic.USER_PREFIX) } +
+                playlists.filter { it.total > 0 && !UserMusic.isOwn(it.playlist.id) }
             if (visible.isEmpty()) item {
                 Text(
-                    "Downloaded and imported playlists will appear here.",
+                    "Click + to create a playlist. Downloaded and imported playlists appear here too.",
                     style = MaterialTheme.typography.bodySmall, color = Muted,
                     modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
                 )
@@ -214,7 +243,7 @@ private fun SideBar(nav: Nav) {
                     Column(Modifier.weight(1f)) {
                         Text(p.playlist.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (p.isComplete) "${p.total} · offline" else "${p.downloaded}/${p.total}",
+                            playlistSubtitle(p),
                             style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1,
                         )
                     }
@@ -324,7 +353,7 @@ private fun PlayerBar(queueOpen: Boolean, onToggleQueue: () -> Unit) {
                     }
                 }
                 Spacer(Modifier.width(14.dp))
-                Column {
+                Column(Modifier.weight(1f, fill = false)) {
                     Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (track.source != Source.AUDIUS) {
@@ -333,6 +362,12 @@ private fun PlayerBar(queueOpen: Boolean, onToggleQueue: () -> Unit) {
                         }
                         Text(track.artist, style = MaterialTheme.typography.bodyMedium, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                }
+                Spacer(Modifier.width(6.dp))
+                LikeButton(track, size = 22.dp)
+                val picker = LocalPlaylistPicker.current
+                IconButton(onClick = { picker.open(track) }) {
+                    Icon(Icons.AutoMirrored.Outlined.PlaylistAdd, "Add to playlist", tint = Muted, modifier = Modifier.size(22.dp))
                 }
             } else {
                 Text("Pick something to play", color = Muted, style = MaterialTheme.typography.bodyMedium)

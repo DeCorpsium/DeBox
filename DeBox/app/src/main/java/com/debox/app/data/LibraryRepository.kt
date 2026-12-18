@@ -206,6 +206,21 @@ class LibraryRepository(
         cleanupOrphans()
     }
 
+    /**
+     * "Remove from device": deletes the audio file. The track stays in Liked songs and in playlists
+     * you made (just not offline any more); it is removed from downloaded/imported playlists.
+     */
+    suspend fun removeDownload(id: String) = withContext(Dispatchers.IO) {
+        dao.deleteRefsExceptUser(id)
+        val t = dao.getTrack(id)
+        if (t != null && t.filePath != null && !id.startsWith("local:")) {
+            File(t.filePath).delete()
+            t.artPath?.let { File(it).delete() }
+            dao.updateTrackFile(id, null, null, 0)
+        }
+        cleanupOrphans()
+    }
+
     suspend fun deleteTrack(id: String) {
         dao.deleteRefsForTrack(id)
         cleanupOrphans()

@@ -335,7 +335,7 @@ fun SettingsScreen() {
             }
         }
         c.player.loadError?.let { Text(it, color = Danger) }
-        Text("DeBox 2.3 for Windows · YouTube Music, SoundCloud, Audius, Bandcamp", color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text("DeBox 2.4 for Windows · YouTube Music, SoundCloud, Audius, Bandcamp", color = Muted, style = MaterialTheme.typography.bodySmall)
     }
 
     if (confirmClear) {

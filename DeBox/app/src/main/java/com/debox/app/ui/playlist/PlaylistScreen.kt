@@ -1,5 +1,15 @@
 package com.debox.app.ui.playlist
 
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import com.debox.app.data.DownloadWorker
+import com.debox.app.data.UserMusic
+import com.debox.app.ui.components.DeleteOwnPlaylistDialog
+import com.debox.app.ui.components.PlaylistNameDialog
+import com.debox.app.ui.components.TrackAction
+import com.debox.app.ui.theme.Danger
+
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -110,10 +120,43 @@ class PlaylistViewModel(private val c: AppContainer, val id: String) : ViewModel
 
     init { load() }
 
-    private val isService get() = id == LibraryRepository.SINGLES_ID || id == LibraryRepository.IMPORTED_ID || id.startsWith("import:")
+    /** Liked songs or a playlist you made. */
+    val isOwn: Boolean = UserMusic.isOwn(id)
+    val isLiked: Boolean = id == UserMusic.LIKED_ID
+
+    private val isService get() = id == LibraryRepository.SINGLES_ID || id == LibraryRepository.IMPORTED_ID ||
+        id.startsWith("import:") || isOwn
 
     /** Whether this playlist can be saved to the phone. */
-    val canDownload: Boolean get() = id.startsWith("import:") || source.downloadable && !isService
+    val canDownload: Boolean get() = id.startsWith("import:") || isOwn || source.downloadable && !isService
+
+    fun rename(name: String) {
+        viewModelScope.launch { c.userMusic.rename(id, name); loadLocal() }
+    }
+
+    fun deleteOwn(onDone: () -> Unit) {
+        viewModelScope.launch {
+            c.library.deletePlaylist(id)
+            c.messages.tryEmit("Playlist deleted")
+            onDone()
+        }
+    }
+
+    fun removeFromPlaylist(t: Track) {
+        viewModelScope.launch {
+            c.userMusic.removeFromPlaylist(id, t.id)
+            c.messages.tryEmit("Removed from this playlist")
+        }
+    }
+
+    /** Your playlist: delete the downloaded files, keep the playlist. */
+    fun removeOwnDownloads() {
+        viewModelScope.launch {
+            DownloadWorker.cancel(c.context, id)
+            _state.value.tracks.filter { it.id in downloadedIds.value }.forEach { c.library.removeDownload(it.id) }
+            c.messages.tryEmit("Downloads removed. The playlist stays.")
+        }
+    }
 
     fun load() {
         localJob?.cancel()
@@ -135,6 +178,7 @@ class PlaylistViewModel(private val c: AppContainer, val id: String) : ViewModel
                 _state.value = UiState(
                     loading = false,
                     error = when {
+                        isLiked -> "No liked songs yet. Tap ♡ on any song."
                         isService -> "Nothing here yet"
                         else -> "Playlist isn't downloaded and there's no network"
                     },
@@ -194,6 +238,9 @@ fun PlaylistScreen(id: String, contentPadding: PaddingValues, onBack: () -> Unit
     val actions = rememberTrackActions()
     val context = LocalContext.current
     var confirmDelete by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var deletingOwn by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize()) {
         val playlist = state.playlist
@@ -274,12 +321,21 @@ fun PlaylistScreen(id: String, contentPadding: PaddingValues, onBack: () -> Unit
                             DownloadAction(
                                 downloaded = download?.downloaded ?: 0,
                                 total = download?.total ?: 0,
-                                saved = download != null,
+                                saved = if (vm.isOwn) (download?.downloaded ?: 0) > 0 else download != null,
                                 onDownload = vm::downloadAll,
                                 onDelete = { confirmDelete = true },
                             )
                         }
-                        if (vm.source == Source.SOUNDCLOUD || vm.source == Source.YOUTUBE || vm.source == Source.BANDCAMP) {
+                        if (vm.isOwn && !vm.isLiked) {
+                            Box {
+                                RoundAction(Icons.Filled.MoreVert, "More") { menu = true }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; renaming = true })
+                                    DropdownMenuItem(text = { Text("Delete playlist", color = Danger) }, onClick = { menu = false; deletingOwn = true })
+                                }
+                            }
+                        }
+                        if (!vm.isOwn && (vm.source == Source.SOUNDCLOUD || vm.source == Source.YOUTUBE || vm.source == Source.BANDCAMP)) {
                             playlist.permalink?.let { link ->
                                 RoundAction(Icons.AutoMirrored.Filled.OpenInNew, "Open in ${vm.source.title}") {
                                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
@@ -297,7 +353,9 @@ fun PlaylistScreen(id: String, contentPadding: PaddingValues, onBack: () -> Unit
                         isCurrent = playerState.current?.id == t.id,
                         isPlaying = playerState.isPlaying,
                         onClick = { player.playQueue(state.tracks, i) },
-                        actions = actions(t, isDl),
+                        actions = if (vm.isOwn && !vm.isLiked) {
+                            actions(t, isDl) + TrackAction("Remove from this playlist") { vm.removeFromPlaylist(t) }
+                        } else actions(t, isDl),
                     )
                 }
             }
@@ -315,7 +373,33 @@ fun PlaylistScreen(id: String, contentPadding: PaddingValues, onBack: () -> Unit
         ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
     }
 
-    if (confirmDelete) {
+    if (renaming) {
+        PlaylistNameDialog(
+            title = "Rename playlist", confirm = "Save", initial = state.playlist?.name.orEmpty(),
+            onDismiss = { renaming = false },
+            onConfirm = { renaming = false; vm.rename(it) },
+        )
+    }
+    if (deletingOwn) {
+        DeleteOwnPlaylistDialog(
+            name = state.playlist?.name.orEmpty(),
+            onDismiss = { deletingOwn = false },
+            onConfirm = { deletingOwn = false; vm.deleteOwn(onBack) },
+        )
+    }
+
+    if (confirmDelete && vm.isOwn) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            containerColor = CardHigh,
+            title = { Text("Remove downloads?") },
+            text = { Text("The songs' files will be removed from your phone. The playlist stays and plays online.") },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; vm.removeOwnDownloads() }) { Text("Remove", color = Aqua) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel", color = Muted) } },
+        )
+    } else if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             containerColor = CardHigh,

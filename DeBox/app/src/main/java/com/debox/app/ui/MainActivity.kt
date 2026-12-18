@@ -1,5 +1,9 @@
 package com.debox.app.ui
 
+import com.debox.app.ui.components.LocalPlaylistPicker
+import com.debox.app.ui.components.PlaylistPicker
+import com.debox.app.ui.components.PlaylistPickerHost
+
 import android.Manifest
 import android.net.Uri
 import android.os.Build
@@ -150,6 +154,7 @@ private fun MainScaffold(c: AppContainer) {
     val playerState by player.state.collectAsStateWithLifecycle()
     var expanded by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
+    val picker = remember { PlaylistPicker() }
 
     LaunchedEffect(Unit) {
         c.messages.collect { msg ->
@@ -165,6 +170,7 @@ private fun MainScaffold(c: AppContainer) {
     val bottomSpace = if (playerState.current != null) 172.dp else 100.dp
     val contentPadding = PaddingValues(bottom = bottomSpace)
 
+    CompositionLocalProvider(LocalPlaylistPicker provides picker) {
     Box(Modifier.fillMaxSize()) {
         NavHost(navController = nav, startDestination = "home", modifier = Modifier.fillMaxSize()) {
             composable("home") {
@@ -241,6 +247,9 @@ private fun MainScaffold(c: AppContainer) {
         ) {
             FullPlayer(playerState, player, onCollapse = { expanded = false })
         }
+
+        PlaylistPickerHost(picker)
+    }
     }
 }
 

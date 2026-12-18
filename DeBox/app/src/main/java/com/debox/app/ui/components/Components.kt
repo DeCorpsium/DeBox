@@ -41,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -306,15 +307,24 @@ fun rememberTrackActions(): (Track, Boolean) -> List<TrackAction> {
     val context = LocalContext.current
     val c = context.container
     val scope = rememberCoroutineScope()
-    return remember(c, scope) {
+    val picker = LocalPlaylistPicker.current
+    val liked by c.userMusic.likedIds.collectAsState()
+    return remember(c, scope, picker, liked) {
         { track: Track, downloaded: Boolean ->
             buildList {
                 add(TrackAction("Play next") { c.player.playNext(track) })
                 add(TrackAction("Add to queue") { c.player.addToQueue(track) })
+                add(TrackAction(if (track.id in liked) "Remove from Liked songs" else "Like") {
+                    scope.launch {
+                        val now = c.userMusic.toggleLike(track)
+                        c.messages.tryEmit(if (now) "Added to Liked songs" else "Removed from Liked songs")
+                    }
+                })
+                add(TrackAction("Add to playlist…") { picker.open(track) })
                 when (track.source) {
                     Source.AUDIUS, Source.SOUNDCLOUD, Source.YOUTUBE, Source.BANDCAMP -> if (downloaded) {
                         add(TrackAction("Remove from device") {
-                            scope.launch { c.library.deleteTrack(track.id); c.messages.tryEmit("Removed from device") }
+                            scope.launch { c.library.removeDownload(track.id); c.messages.tryEmit("Removed from device") }
                         })
                     } else {
                         add(TrackAction("Download for offline") {

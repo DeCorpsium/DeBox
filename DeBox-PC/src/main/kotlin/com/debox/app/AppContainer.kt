@@ -10,6 +10,9 @@ import com.debox.app.data.NewPipeSource
 import com.debox.app.data.SettingsRepository
 import com.debox.app.data.SoundCloudApi
 import com.debox.app.data.SpotifyImporter
+import com.debox.app.data.UserMusic
+import com.debox.app.data.Recommender
+import com.debox.app.data.ForYouFeed
 import com.debox.app.player.Player
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +73,17 @@ class AppContainer {
     val catalog = Catalog(api, soundCloud, newPipe)
     val spotify = SpotifyImporter(baseHttp)
     val library = Library(scope)
+
+    /** Liked songs, your playlists, listening history + "For you" recommendations. */
+    val userMusic = UserMusic(library, scope)
+    val recommender = Recommender(catalog, newPipe)
+    val forYou = ForYouFeed(
+        scope = scope,
+        recommender = recommender,
+        userMusic = userMusic,
+        ownTracks = { userMusic.ownTracks() },
+        fallbackSource = { settings.source.value },
+    )
 
     /** Short messages for the snackbar. */
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 8)

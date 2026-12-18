@@ -15,8 +15,8 @@ android {
         applicationId = "com.debox.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.3"
+        versionCode = 6
+        versionName = "2.4"
     }
 
     // Permanent signing key: required for Google sign-in (SHA-1 stays the same between builds).

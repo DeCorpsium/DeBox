@@ -89,8 +89,17 @@ class PlayerConnection(private val context: Context, private val c: AppContainer
         if (ctrl != null) block(ctrl) else pending += block
     }
 
+    /** Last track written to the listening history (so one play counts once). */
+    private var lastRecorded: String? = null
+
     private fun sync() {
         val p = controller ?: return
+        p.currentMediaItem?.toTrack()?.let { cur ->
+            if (cur.id != lastRecorded && p.playWhenReady) {
+                lastRecorded = cur.id
+                c.userMusic.recordPlay(cur)
+            }
+        }
         val queue = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).toTrack() }
         _state.value = PlayerState(
             current = p.currentMediaItem?.toTrack(),

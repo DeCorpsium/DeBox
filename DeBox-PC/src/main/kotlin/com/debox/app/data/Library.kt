@@ -165,6 +165,37 @@ class Library(private val scope: CoroutineScope) {
         }
     }
 
+    /**
+     * Changes one playlist in place (your own playlists, Liked songs).
+     * [transform] gets the current entry (or null) and returns the new one (or null to leave it).
+     */
+    suspend fun editPlaylist(id: String, newTracks: List<Track> = emptyList(), transform: (PlaylistEntry?) -> PlaylistEntry?) {
+        val now = System.currentTimeMillis()
+        edit { d ->
+            val updated = transform(d.playlists.firstOrNull { it.id == id }) ?: return@edit d
+            val tracks = d.tracks.toMutableMap()
+            newTracks.forEach { t -> tracks[t.id] = t.toEntry(now, d.tracks[t.id]) }
+            d.copy(playlists = d.playlists.filter { it.id != id } + updated, tracks = tracks)
+        }
+        cleanupOrphans()
+    }
+
+    /**
+     * "Remove from this PC": deletes the audio file. The track stays in Liked songs and your own
+     * playlists (playing online); it's removed from downloaded/imported playlists.
+     */
+    suspend fun removeDownload(id: String) {
+        val file = track(id)?.filePath
+        edit { d ->
+            val playlists = d.playlists.map { p -> if (UserMusic.isOwn(p.id)) p else p.copy(trackIds = p.trackIds - id) }
+            val t = d.tracks[id]
+            val tracks = if (t != null && !id.startsWith("local:")) d.tracks + (id to t.copy(filePath = null, sizeBytes = 0)) else d.tracks
+            d.copy(playlists = playlists, tracks = tracks)
+        }
+        if (file != null && !id.startsWith("local:")) withContext(Dispatchers.IO) { File(file).delete() }
+        cleanupOrphans()
+    }
+
     suspend fun setTrackFile(id: String, path: String?, artPath: String?, size: Long) = edit { d ->
         val t = d.tracks[id] ?: return@edit d
         d.copy(tracks = d.tracks + (id to t.copy(filePath = path, artPath = artPath ?: t.artPath, sizeBytes = size)))
